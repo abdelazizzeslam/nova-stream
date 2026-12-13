@@ -38,10 +38,10 @@ async function postProxyJson<T>(
   }
 
   if (!res.ok) {
-    const errObj = data as { code?: string; error?: string };
+    const errObj = data as { code?: string; error?: string; detail?: string };
     throw {
       code: errObj?.code || (res.status === 401 ? 'UNAUTHORIZED' : 'UNREACHABLE'),
-      message: errObj?.error || `HTTP ${res.status}`,
+      message: errObj?.detail || errObj?.error || `HTTP ${res.status}`,
     };
   }
 
@@ -300,7 +300,9 @@ export async function createPairingSession(pairingBase?: string) {
 }
 
 export async function getPairingStatus(code: string, pairingBase?: string) {
-  const res = await fetch(apiEndpoint(`/api/pair/${encodeURIComponent(code)}/status`, pairingBase));
+  const res = await fetch(apiEndpoint(`/api/pair/${encodeURIComponent(code)}/status`, pairingBase), {
+    cache: 'no-store',
+  });
   return res.json() as Promise<{
     status: 'pending' | 'completed' | 'expired' | 'not_found';
     expiresAt?: number;

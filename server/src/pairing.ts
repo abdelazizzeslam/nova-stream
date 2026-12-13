@@ -78,24 +78,88 @@ export function getPairingStatus(code: string): {
   };
 }
 
+const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+function cleanText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(INVISIBLE_CHARS_RE, '').trim() : '';
+}
+
+function normalizeServerBase(raw: string): string | null {
+  const cleaned = cleanText(raw)
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/^(https?)\/\//i, '$1://')
+    .replace(/^(https?):\/([^/])/i, '$1://$2');
+  if (!cleaned) return null;
+  const hasExplicitScheme =
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(cleaned) ||
+    /^(javascript|data|file|ftp|mailto):/i.test(cleaned);
+  const withScheme = hasExplicitScheme ? cleaned : `http://${cleaned}`;
+  try {
+    const parsed = new URL(withScheme);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const cleanPath = parsed.pathname
+      .replace(/\/(?:player_api|get|xmltv|panel_api)\.php$/i, '')
+      .replace(/\/+$/, '');
+    return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
 export function submitPairingSession(
   code: string,
   payload: PairingPayload,
 ): { ok: true } | { ok: false; reason: 'not_found' | 'expired' | 'invalid_payload' } {
-  const session = sessions.get(code);
+  const cleanCode = cleanText(code);
+  const session = sessions.get(cleanCode);
   if (!session) {
     return { ok: false, reason: 'not_found' };
   }
   if (session.expiresAt <= Date.now()) {
-    sessions.delete(code);
+    sessions.delete(cleanCode);
     return { ok: false, reason: 'expired' };
   }
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, reason: 'invalid_payload' };
+  }
+
+  let normalizedPayload: PairingPayload;
   if (payload.type === 'xtream') {
-    if (!payload.serverUrl?.trim() || !payload.username?.trim() || !payload.password?.trim()) {
+    const serverUrl = normalizeServerBase(payload.serverUrl);
+    const username = cleanText(payload.username);
+    const password = cleanText(payload.password);
+    const name = cleanText(payload.name);
+    if (!serverUrl || !username || !password) {
       return { ok: false, reason: 'invalid_payload' };
     }
+    normalizedPayload = {
+      type: 'xtream',
+      name: name || undefined,
+      serverUrl,
+      username,
+      password,
+    };
   } else if (payload.type === 'm3u') {
-    if (!payload.m3uUrl?.trim()) {
+    const rawM3u = cleanText(payload.m3uUrl);
+    const name = cleanText(payload.name);
+    if (!rawM3u) {
+      return { ok: false, reason: 'invalid_payload' };
+    }
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(rawM3u) ? rawM3u : `http://${rawM3u}`;
+    try {
+      const u = new URL(withScheme);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        return { ok: false, reason: 'invalid_payload' };
+      }
+      normalizedPayload = {
+        type: 'm3u',
+        name: name || undefined,
+        m3uUrl: u.toString().replace(/\/+$/, ''),
+      };
+    } catch {
       return { ok: false, reason: 'invalid_payload' };
     }
   } else {
@@ -103,7 +167,7 @@ export function submitPairingSession(
   }
 
   session.status = 'completed';
-  session.payload = payload;
+  session.payload = normalizedPayload;
   return { ok: true };
 }
 

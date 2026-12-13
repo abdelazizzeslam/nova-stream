@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import {
   ackPairingSession,
   createPairingSession,
@@ -26,11 +26,20 @@ export const QrPairingPanel: React.FC = () => {
 
   const [code, setCode] = useState<string>('');
   const [lanUrl, setLanUrl] = useState<string>('');
-  const [status, setStatus] = useState<'loading' | 'pending' | 'expired' | 'error'>('loading');
+  const [status, setStatus] = useState<
+    'loading' | 'pending' | 'connecting' | 'expired' | 'error'
+  >('loading');
+  const [pairError, setPairError] = useState<string>('');
+
+  const inFlightRef = useRef(false);
+  const handledCodeRef = useRef<string>('');
 
   const initSession = useCallback(async () => {
     if (standaloneNoPairing) return;
     setStatus('loading');
+    setPairError('');
+    handledCodeRef.current = '';
+    inFlightRef.current = false;
     try {
       const [session, net] = await Promise.all([
         createPairingSession(pairingBase),
@@ -63,16 +72,23 @@ export const QrPairingPanel: React.FC = () => {
 
   useEffect(() => {
     if (standaloneNoPairing || status !== 'pending' || !code) return;
-    const timer = window.setInterval(async () => {
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      if (cancelled || inFlightRef.current || handledCodeRef.current === code) return;
+      inFlightRef.current = true;
       try {
         const res = await getPairingStatus(code, pairingBase);
+        if (cancelled) return;
         if (res.status === 'expired' || res.status === 'not_found') {
           setStatus('expired');
           return;
         }
         if (res.status === 'completed' && res.payload) {
-          window.clearInterval(timer);
+          handledCodeRef.current = code;
+          setStatus('connecting');
           await ackPairingSession(code, pairingBase);
+
           if (res.payload.type === 'xtream') {
             const loginRes = await loginXtreamProfile({
               name: res.payload.name,
@@ -80,27 +96,40 @@ export const QrPairingPanel: React.FC = () => {
               username: res.payload.username,
               password: res.payload.password,
             });
-            if (!loginRes.ok) {
-              addToast(t.errors[loginRes.error.code], 'error');
-              void initSession();
+            if (!cancelled && !loginRes.ok) {
+              const msg = t.errors[loginRes.error.code] || loginRes.error.message;
+              setPairError(msg);
+              setStatus('error');
+              addToast(msg, 'error');
             }
           } else {
             const loginRes = await loginM3uProfile({
               name: res.payload.name,
               m3uUrl: res.payload.m3uUrl,
             });
-            if (!loginRes.ok) {
-              addToast(t.errors[loginRes.error.code], 'error');
-              void initSession();
+            if (!cancelled && !loginRes.ok) {
+              const msg = t.errors[loginRes.error.code] || loginRes.error.message;
+              setPairError(msg);
+              setStatus('error');
+              addToast(msg, 'error');
             }
           }
         }
       } catch {
-        // transient polling error, keep waiting
+        // transient polling error, wait for next tick
+      } finally {
+        inFlightRef.current = false;
       }
-    }, 2000);
+    };
 
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [
     standaloneNoPairing,
     status,
@@ -110,7 +139,6 @@ export const QrPairingPanel: React.FC = () => {
     loginM3uProfile,
     addToast,
     t,
-    initSession,
   ]);
 
   if (standaloneNoPairing) {
@@ -141,11 +169,29 @@ export const QrPairingPanel: React.FC = () => {
         {lanUrl && status === 'pending' ? (
           <QRCodeSVG value={lanUrl} size={156} level="M" />
         ) : (
-          <div className="w-[156px] h-[156px] flex items-center justify-center bg-slate-100 text-slate-500 text-xs font-semibold rounded-xl">
-            {status === 'expired' ? t.qrExpired : '...'}
+          <div className="w-[156px] h-[156px] flex flex-col items-center justify-center gap-2 bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl px-2">
+            {status === 'connecting' ? (
+              <>
+                <Loader2 className="w-6 h-6 animate-spin text-cyan-600" />
+                <span>{t.connecting}</span>
+              </>
+            ) : (
+              <span>{status === 'expired' ? t.qrExpired : '...'}</span>
+            )}
           </div>
         )}
       </div>
+
+      {pairError && (
+        <div
+          role="alert"
+          data-testid="qr-login-error"
+          className="w-full rounded-xl bg-rose-500/15 border border-rose-500/40 p-2.5 text-xs text-rose-200 flex items-start gap-2 text-start"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+          <span>{pairError}</span>
+        </div>
+      )}
 
       {code && (
         <div className="space-y-1">
@@ -172,7 +218,13 @@ export const QrPairingPanel: React.FC = () => {
       )}
 
       <div className="flex items-center gap-2 text-xs text-slate-400">
-        <span>{status === 'expired' ? t.qrExpired : t.qrWaiting}</span>
+        <span>
+          {status === 'connecting'
+            ? t.connecting
+            : status === 'expired'
+              ? t.qrExpired
+              : t.qrWaiting}
+        </span>
         <button
           type="button"
           data-focusable="true"

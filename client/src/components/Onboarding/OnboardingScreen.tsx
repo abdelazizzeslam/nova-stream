@@ -221,6 +221,9 @@ export const OnboardingScreen: React.FC = () => {
                     data-focusable="true"
                     data-testid="input-server-url"
                     type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                     value={serverUrl}
                     onChange={(e) => setServerUrl(e.target.value)}
@@ -243,6 +246,9 @@ export const OnboardingScreen: React.FC = () => {
                     data-focusable="true"
                     data-testid="input-username"
                     type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
@@ -261,6 +267,9 @@ export const OnboardingScreen: React.FC = () => {
                       data-focusable="true"
                       data-testid="input-password"
                       type={showPassword ? 'text' : 'password'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -318,6 +327,9 @@ export const OnboardingScreen: React.FC = () => {
                   data-focusable="true"
                   data-testid="input-m3u-url"
                   type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   value={m3uUrl}
                   onChange={(e) => setM3uUrl(e.target.value)}

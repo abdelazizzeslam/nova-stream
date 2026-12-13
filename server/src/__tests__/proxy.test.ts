@@ -134,19 +134,39 @@ describe('Proxy Server Integration against Mock Xtream Server', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'xtream',
-        name: 'TV',
-        serverUrl: mockUrl,
-        username: 'demo',
-        password: 'demo123',
+        name: '  TV  ',
+        serverUrl: `\u200F  ${mockUrl}/player_api.php  `,
+        username: ' \u200Edemo ',
+        password: ' demo123\u200B ',
       }),
     });
     expect(submitRes.status).toBe(200);
 
-    const completed = (await (
-      await fetch(`${proxyUrl}/api/pair/${created.code}/status`)
-    ).json()) as { status: string; payload?: { username: string } };
+    const statusRes = await fetch(`${proxyUrl}/api/pair/${created.code}/status`);
+    expect(statusRes.headers.get('cache-control')).toContain('no-store');
+    const completed = (await statusRes.json()) as {
+      status: string;
+      payload?: { name?: string; serverUrl: string; username: string; password: string };
+    };
     expect(completed.status).toBe('completed');
+    expect(completed.payload?.name).toBe('TV');
+    expect(completed.payload?.serverUrl).toBe(mockUrl);
     expect(completed.payload?.username).toBe('demo');
+    expect(completed.payload?.password).toBe('demo123');
+
+    // Verify paired credentials authenticate cleanly against /api/xtream
+    const xtreamAuth = await fetch(`${proxyUrl}/api/xtream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serverUrl: completed.payload!.serverUrl,
+        username: completed.payload!.username,
+        password: completed.payload!.password,
+      }),
+    });
+    expect(xtreamAuth.status).toBe(200);
+    const xtreamData = (await xtreamAuth.json()) as { user_info: { auth: number } };
+    expect(xtreamData.user_info.auth).toBe(1);
 
     await fetch(`${proxyUrl}/api/pair/${created.code}/ack`, { method: 'POST' });
     const afterAck = await fetch(`${proxyUrl}/api/pair/${created.code}/status`);

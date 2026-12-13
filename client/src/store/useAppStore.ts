@@ -32,7 +32,13 @@ import {
   fetchVodStreams,
 } from '../services/api';
 import { clearAllCatalogCache, clearProfileCache, loadCatalogCache, saveCatalogCache } from '../services/cache';
-import { classifyXtreamError, sanitizeServerUrl, sortRecentlyAdded } from '../utils/xtream';
+import {
+  classifyXtreamError,
+  cleanCredential,
+  sanitizeM3uUrl,
+  sanitizeServerUrl,
+  sortRecentlyAdded,
+} from '../utils/xtream';
 import { isNativePlatform } from '../utils/platform';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 
@@ -233,8 +239,9 @@ export const useAppStore = create<AppStore>()(
         const proxyBase = get().customProxyBase;
         try {
           const cleanUrl = sanitizeServerUrl(serverUrl);
-          const cleanUser = username.trim();
-          const cleanPass = password.trim();
+          const cleanUser = cleanCredential(username);
+          const cleanPass = cleanCredential(password);
+          const cleanName = cleanCredential(name || '');
           if (!cleanUser || !cleanPass) {
             const err: AppError = { code: 'UNAUTHORIZED', message: 'Missing username or password' };
             set({ isSyncing: false, syncError: err });
@@ -254,7 +261,7 @@ export const useAppStore = create<AppStore>()(
           const id = existing?.id || `xt-${Date.now().toString(36)}`;
           const profile: UserProfile = {
             id,
-            name: (name || '').trim() || cleanUser,
+            name: cleanName || cleanUser,
             type: 'xtream',
             serverUrl: cleanUrl,
             username: cleanUser,
@@ -286,7 +293,7 @@ export const useAppStore = create<AppStore>()(
         set({ isSyncing: true, syncError: null });
         const proxyBase = get().customProxyBase;
         try {
-          const cleanUrl = sanitizeServerUrl(m3uUrl);
+          const cleanUrl = sanitizeM3uUrl(m3uUrl);
           const rawM3u = await fetchM3uPlaylist(cleanUrl, proxyBase);
           const parsed = parseM3uPlaylist(rawM3u);
 
@@ -294,7 +301,7 @@ export const useAppStore = create<AppStore>()(
           const now = Date.now();
           const profile: UserProfile = {
             id,
-            name: (name || '').trim() || 'M3U Playlist',
+            name: cleanCredential(name || '') || 'M3U Playlist',
             type: 'm3u',
             m3uUrl: cleanUrl,
             createdAt: now,

@@ -408,29 +408,36 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   // QR Code TV Login pairing endpoints
   app.post('/api/pair/create', (_req, res) => {
     const session = createPairingSession();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ code: session.code, expiresAt: session.expiresAt });
   });
 
-  app.get('/api/pair/:code/status', (req, res) => {
+  const handlePairStatus = (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const result = getPairingStatus(req.params.code);
     if (result.status === 'not_found') {
       res.status(404).json(result);
       return;
     }
     res.json(result);
-  });
+  };
 
-  app.post('/api/pair/:code/submit', (req, res) => {
+  const handlePairSubmit = (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const payload = req.body as PairingPayload;
     const result = submitPairingSession(req.params.code, payload);
     if (!result.ok) {
       const codeStatus =
         result.reason === 'not_found' ? 404 : result.reason === 'expired' ? 410 : 400;
+      console.error(`[Pairing /api/pair/${req.params.code}] Submit rejected: ${result.reason}`);
       res.status(codeStatus).json(result);
       return;
     }
     res.json({ ok: true });
-  });
+  };
+
+  app.get(['/api/pair/:code/status', '/api/pair/:code'], handlePairStatus);
+  app.post(['/api/pair/:code/submit', '/api/pair/:code'], handlePairSubmit);
 
   app.post('/api/pair/:code/ack', (req, res) => {
     acknowledgePairingSession(req.params.code);

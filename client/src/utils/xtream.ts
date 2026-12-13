@@ -7,22 +7,30 @@ import type {
   XtreamUserInfo,
 } from '../types/iptv';
 
-/**
- * Smart Xtream Server URL Sanitizer:
- * - Trims whitespace
- * - Prepends http:// when protocol is missing
- * - Strips trailing slashes and accidental /player_api.php suffix
- */
-export function sanitizeServerUrl(raw: string): string {
-  const trimmed = (raw ?? '').trim();
-  if (!trimmed) {
+const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+export function cleanCredential(value: string): string {
+  return (value ?? '').replace(INVISIBLE_CHARS_RE, '').trim();
+}
+
+export function normalizeDigits(value: string): string {
+  return (value ?? '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+function parseHttpUrl(raw: string): URL {
+  const cleaned = normalizeDigits(cleanCredential(raw))
+    .replace(/^(https?)\/\//i, '$1://')
+    .replace(/^(https?):\/([^/])/i, '$1://$2');
+  if (!cleaned) {
     throw new Error('Server URL is required');
   }
 
   const hasExplicitScheme =
-    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(trimmed) ||
-    /^(javascript|data|file|ftp|mailto):/i.test(trimmed);
-  const withScheme = hasExplicitScheme ? trimmed : `http://${trimmed}`;
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(cleaned) ||
+    /^(javascript|data|file|ftp|mailto):/i.test(cleaned);
+  const withScheme = hasExplicitScheme ? cleaned : `http://${cleaned}`;
   let parsed: URL;
   try {
     parsed = new URL(withScheme);
@@ -33,9 +41,27 @@ export function sanitizeServerUrl(raw: string): string {
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
     throw new Error('Unsupported URL protocol');
   }
+  return parsed;
+}
 
-  const cleanPath = parsed.pathname.replace(/\/player_api\.php$/i, '').replace(/\/+$/, '');
+/**
+ * Smart Xtream Server URL Sanitizer:
+ * - Strips invisible bidi/zero-width chars & normalizes Arabic-Indic digits
+ * - Trims whitespace and fixes http// typos
+ * - Prepends http:// when protocol is missing
+ * - Strips trailing slashes and accidental /player_api.php, /get.php, /xmltv.php suffixes
+ */
+export function sanitizeServerUrl(raw: string): string {
+  const parsed = parseHttpUrl(raw);
+  const cleanPath = parsed.pathname
+    .replace(/\/(?:player_api|get|xmltv|panel_api)\.php$/i, '')
+    .replace(/\/+$/, '');
   return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+}
+
+export function sanitizeM3uUrl(raw: string): string {
+  const parsed = parseHttpUrl(raw);
+  return parsed.toString().replace(/\/+$/, '');
 }
 
 export function isSubscriptionExpired(userInfo?: Partial<XtreamUserInfo> | null): boolean {

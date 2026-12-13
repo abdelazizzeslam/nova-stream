@@ -292,10 +292,37 @@ async function run() {
     await page.getByTestId('btn-player-close').click();
     await page.getByTestId('btn-nav-back').click();
 
-    // 12. Check Mobile QR submit page route loads cleanly
-    await page.goto(`${APP_URL}/#/pair/${pairingCode?.trim()}`, { waitUntil: 'networkidle' });
-    const pairBody = await page.textContent('body');
-    assert.ok(pairBody?.includes(pairingCode?.trim() || ''), 'Pair submit page must render pairing code');
+    // 12. Full End-to-End QR Pairing Phone Submit -> TV Auto-Login to Dashboard
+    const tvContext = await browser.newContext({ viewport: { width: 1366, height: 820 } });
+    const tvPage = await tvContext.newPage();
+    tvPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[tvPage] ${msg.text()}`);
+    });
+    tvPage.on('pageerror', (err) => pageErrors.push(`[tvPage] ${String(err)}`));
+
+    await tvPage.goto(APP_URL, { waitUntil: 'networkidle' });
+    const tvPairCode = (await tvPage.getByTestId('pairing-code').textContent())?.trim() || '';
+    assert.match(tvPairCode, /^\d{6}$/, 'TV onboarding must show 6-digit QR pairing code');
+
+    const phonePage = await tvContext.newPage();
+    phonePage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[phonePage] ${msg.text()}`);
+    });
+    phonePage.on('pageerror', (err) => pageErrors.push(`[phonePage] ${String(err)}`));
+
+    await phonePage.goto(`${APP_URL}/#/pair/${tvPairCode}`, { waitUntil: 'networkidle' });
+    await phonePage.getByTestId('pair-input-name').fill('  تلفاز الصالة  ');
+    // Simulate WhatsApp/Telegram mobile copy-paste with invisible RLM + trailing slash
+    await phonePage.getByTestId('pair-input-server-url').fill(`\u200F  ${MOCK_URL}/  `);
+    await phonePage.getByTestId('pair-input-username').fill(' demo ');
+    await phonePage.getByTestId('pair-input-password').fill(' demo123 ');
+    await phonePage.getByTestId('pair-btn-submit').click();
+
+    await phonePage.getByTestId('pair-success').waitFor({ state: 'visible', timeout: 10_000 });
+    await tvPage.getByTestId('subscription-footer').waitFor({ state: 'visible', timeout: 15_000 });
+    const tvPairStatus = await tvPage.getByTestId('subscription-status-badge').textContent();
+    assert.equal(tvPairStatus?.trim(), 'نشط', 'TV must auto-login to active Dashboard via QR pairing');
+    await tvContext.close();
 
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);

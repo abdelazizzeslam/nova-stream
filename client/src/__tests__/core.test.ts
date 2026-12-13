@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyXtreamError,
+  cleanCredential,
   decodeBase64Utf8,
   isProtocolCompatible,
   isSubscriptionExpired,
   resolveInitialStreamRoute,
   resolveStreamUrl,
+  sanitizeM3uUrl,
   sanitizeServerUrl,
   shouldFallbackToProxy,
   sortRecentlyAdded,
@@ -19,8 +21,16 @@ describe('Xtream URL Sanitizer', () => {
     expect(sanitizeServerUrl('https://stream.myhost.tv///')).toBe('https://stream.myhost.tv');
   });
 
-  it('strips accidental /player_api.php suffix', () => {
+  it('strips accidental /player_api.php, /get.php, invisible bidi chars, and converts Arabic digits', () => {
     expect(sanitizeServerUrl('http://demo.tv:25461/player_api.php')).toBe('http://demo.tv:25461');
+    expect(sanitizeServerUrl('\u200Fhttp://demo.tv:8080/get.php?username=a&password=b')).toBe(
+      'http://demo.tv:8080',
+    );
+    expect(sanitizeServerUrl('demo.tv:٨٠٨٠/')).toBe('http://demo.tv:8080');
+    expect(sanitizeM3uUrl('\u200Ehttp://demo.tv:8080/get.php?username=u&password=p')).toBe(
+      'http://demo.tv:8080/get.php?username=u&password=p',
+    );
+    expect(cleanCredential('\u200F  demoUser \u200B')).toBe('demoUser');
   });
 
   it('throws on empty or invalid URLs', () => {
