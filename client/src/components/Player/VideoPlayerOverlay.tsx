@@ -62,32 +62,31 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [currentSubtitle, setCurrentSubtitle] = useState(-1);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [nextEpCountdown, setNextEpCountdown] = useState<number | null>(null);
-  const [streamRoute, setStreamRoute] = useState<StreamRoute>(() =>
-    playerRequest
-      ? resolveInitialStreamRoute(playerRequest.rawUrl, playbackMode, {
-          isNative: isNativePlatform(),
-          pageProtocol: typeof window !== 'undefined' ? window.location.protocol : 'http:',
-        })
-      : 'direct',
-  );
+  const [routeOverride, setRouteOverride] = useState<{
+    key: string;
+    route: StreamRoute;
+  } | null>(null);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) || null,
     [profiles, activeProfileId],
   );
 
+  const routeKey = playerRequest ? `${playerRequest.rawUrl}|${playbackMode}` : '';
+  const initialRoute: StreamRoute = playerRequest
+    ? resolveInitialStreamRoute(playerRequest.rawUrl, playbackMode, {
+        isNative: isNativePlatform(),
+        pageProtocol: typeof window !== 'undefined' ? window.location.protocol : 'http:',
+      })
+    : 'direct';
+  const streamRoute: StreamRoute =
+    routeOverride && routeOverride.key === routeKey ? routeOverride.route : initialRoute;
+
   useEffect(() => {
     setAspectRatio(defaultAspectRatio);
     setNextEpCountdown(null);
     setDrawerOpen(false);
-    if (playerRequest) {
-      setStreamRoute(
-        resolveInitialStreamRoute(playerRequest.rawUrl, playbackMode, {
-          isNative: isNativePlatform(),
-          pageProtocol: typeof window !== 'undefined' ? window.location.protocol : 'http:',
-        }),
-      );
-    }
+    setRouteOverride(null);
   }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode]);
 
   // Sleep Timer countdown
@@ -278,7 +277,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           aspectRatio={aspectRatio}
           resumePosition={playerRequest.resumePosition}
           videoRefExternal={videoRef}
-          onRouteChange={setStreamRoute}
+          onRouteChange={(route) => setRouteOverride({ key: routeKey, route })}
           onSelectTrackController={(ctrl) => {
             trackCtrlRef.current = ctrl;
           }}
@@ -292,7 +291,9 @@ export const VideoPlayerOverlay: React.FC = () => {
             setSubtitleTracks(st.subtitleTracks);
             setCurrentAudio(st.currentAudioTrack);
             setCurrentSubtitle(st.currentSubtitleTrack);
-            setStreamRoute(st.route);
+            if (st.route !== streamRoute) {
+              setRouteOverride({ key: routeKey, route: st.route });
+            }
           }}
           onEnded={handleEnded}
           onReconnectNotice={() => addToast(t.reconnecting, 'warning')}
