@@ -7,6 +7,7 @@ import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { sortRecentlyAdded } from '../../utils/xtream';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { MobileCategoryBar, type MobileCategoryOption } from '../Common/MobileCategoryBar';
 import { PinModal } from '../Common/PinModal';
 import { MovieDetailModal } from './MovieDetailModal';
 
@@ -113,8 +114,33 @@ export const MoviesScreen: React.FC = () => {
     setSelectedCat(catId);
   };
 
+  const mobileCategoryOptions: MobileCategoryOption[] = useMemo(
+    () => [
+      { id: '__all__', label: t.allCategories, count: vodStreams.length },
+      { id: '__fav__', label: t.favorites, count: favIds.size },
+      ...vodCategories.map((cat) => ({
+        id: cat.category_id,
+        label: cat.category_name,
+        count: categoryCounts.get(cat.category_id) || 0,
+        locked: Boolean(
+          parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id),
+        ),
+      })),
+    ],
+    [
+      t,
+      vodStreams.length,
+      favIds.size,
+      vodCategories,
+      categoryCounts,
+      parentalPin,
+      parentalUnlocked,
+      lockedCategoryIds,
+    ],
+  );
+
   return (
-    <div className="flex flex-col lg:flex-row gap-5 h-[calc(100vh-120px)] min-h-[540px]">
+    <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 h-[calc(100vh-145px)] lg:h-[calc(100vh-120px)] min-h-[500px]">
       {pendingUnlockCat && (
         <PinModal
           mode="verify"
@@ -131,8 +157,18 @@ export const MoviesScreen: React.FC = () => {
         <MovieDetailModal movie={activeMovie} onClose={() => setActiveMovie(null)} />
       )}
 
-      {/* Wide 10-Foot TV Categories Sidebar */}
-      <aside className="w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 overflow-y-auto space-y-2 max-h-[300px] lg:max-h-none">
+      {/* Mobile Categories Pills + Slide-Over Drawer (< lg) */}
+      <MobileCategoryBar
+        options={mobileCategoryOptions}
+        selectedId={selectedCat}
+        onSelect={handleSelectCat}
+        allCategoriesLabel={t.allCategoriesBtn}
+        searchPlaceholder={t.searchCategories}
+        accentHex="#4F46E5"
+      />
+
+      {/* Wide 10-Foot TV Categories Sidebar (Desktop & Smart TV >= lg) */}
+      <aside className="hidden lg:block w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 overflow-y-auto space-y-2">
         <button
           type="button"
           data-focusable="true"

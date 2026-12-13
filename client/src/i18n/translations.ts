@@ -2,8 +2,17 @@ import type { AppErrorCode, Language } from '../types/iptv';
 
 export const translations = {
   ar: {
-    appName: 'CINEVA',
+    appName: 'CINEVA IPTV',
     tagline: 'سينيفا — مشغّل البث والسينما الذكي',
+    navHome: 'الرئيسية',
+    navLive: 'مباشر',
+    navMovies: 'أفلام',
+    navSeries: 'مسلسلات',
+    navSearch: 'بحث',
+    allCategoriesBtn: 'كل التصنيفات',
+    showQrPairingMobile: 'ربط شاشة تلفاز عبر QR',
+    hideQrPairingMobile: 'إخفاء ربط التلفاز',
+    fullscreen: 'ملء الشاشة',
     back: 'رجوع',
     close: 'إغلاق',
     cancel: 'إلغاء',
@@ -27,7 +36,7 @@ export const translations = {
     settings: 'الإعدادات',
 
     // Onboarding
-    welcomeTitle: 'مرحباً بك في CINEVA',
+    welcomeTitle: 'مرحباً بك في CINEVA IPTV',
     welcomeSubtitle: 'أدخل بيانات اشتراكك الخاصة للبدء — بدون أي محتوى مدمج مسبقاً',
     tabXtream: 'Xtream Codes API',
     tabM3u: 'رابط M3U',
@@ -191,8 +200,17 @@ export const translations = {
     settingsImported: 'تم استيراد الإعدادات بنجاح',
   },
   en: {
-    appName: 'CINEVA',
+    appName: 'CINEVA IPTV',
     tagline: 'Smart Cinema & Live TV Player',
+    navHome: 'Home',
+    navLive: 'Live',
+    navMovies: 'Movies',
+    navSeries: 'Series',
+    navSearch: 'Search',
+    allCategoriesBtn: 'All Categories',
+    showQrPairingMobile: 'Pair a Smart TV via QR',
+    hideQrPairingMobile: 'Hide TV QR Pairing',
+    fullscreen: 'Fullscreen',
     back: 'Back',
     close: 'Close',
     cancel: 'Cancel',
@@ -215,7 +233,7 @@ export const translations = {
     switchProfile: 'Switch Account',
     settings: 'Settings',
 
-    welcomeTitle: 'Welcome to CINEVA',
+    welcomeTitle: 'Welcome to CINEVA IPTV',
     welcomeSubtitle: 'Enter your own IPTV credentials to begin — zero preloaded content',
     tabXtream: 'Xtream Codes API',
     tabM3u: 'M3U URL',

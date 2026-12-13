@@ -15,6 +15,7 @@ import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { buildLiveStreamUrl, decodeBase64Utf8 } from '../../utils/xtream';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { MobileCategoryBar, type MobileCategoryOption } from '../Common/MobileCategoryBar';
 import { PinModal } from '../Common/PinModal';
 
 type SpecialCat = '__all__' | '__fav__' | '__history__';
@@ -142,8 +143,35 @@ export const LiveTvScreen: React.FC = () => {
 
   const nowSec = Math.floor(Date.now() / 1000);
 
+  const mobileCategoryOptions: MobileCategoryOption[] = useMemo(
+    () => [
+      { id: '__all__', label: t.allCategories, count: liveStreams.length },
+      { id: '__fav__', label: t.favorites, count: favIds.size },
+      { id: '__history__', label: t.history, count: historyIds.length },
+      ...liveCategories.map((cat) => ({
+        id: cat.category_id,
+        label: cat.category_name,
+        count: categoryCounts.get(cat.category_id) || 0,
+        locked: Boolean(
+          parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id),
+        ),
+      })),
+    ],
+    [
+      t,
+      liveStreams.length,
+      favIds.size,
+      historyIds.length,
+      liveCategories,
+      categoryCounts,
+      parentalPin,
+      parentalUnlocked,
+      lockedCategoryIds,
+    ],
+  );
+
   return (
-    <div className="flex flex-col lg:flex-row gap-5 h-[calc(100vh-120px)] min-h-[540px]">
+    <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 h-[calc(100vh-145px)] lg:h-[calc(100vh-120px)] min-h-[500px]">
       {pendingUnlockCat && (
         <PinModal
           mode="verify"
@@ -156,8 +184,18 @@ export const LiveTvScreen: React.FC = () => {
         />
       )}
 
-      {/* Wide 10-Foot TV Categories Sidebar */}
-      <aside className="w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 flex flex-col gap-3 overflow-hidden max-h-[340px] lg:max-h-none">
+      {/* Mobile Categories Pills + Slide-Over Drawer (< lg) */}
+      <MobileCategoryBar
+        options={mobileCategoryOptions}
+        selectedId={selectedCat}
+        onSelect={selectCategory}
+        allCategoriesLabel={t.allCategoriesBtn}
+        searchPlaceholder={t.searchCategories}
+        accentHex="#06B6D4"
+      />
+
+      {/* Wide 10-Foot TV Categories Sidebar (Desktop & Smart TV >= lg) */}
+      <aside className="hidden lg:flex w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 flex-col gap-3 overflow-hidden">
         <div className="relative">
           <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
           <input

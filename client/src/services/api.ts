@@ -72,6 +72,15 @@ function buildDirectXtreamUrl(
   return target.toString();
 }
 
+const LARGE_NATIVE_ACTIONS = new Set([
+  'get_live_streams',
+  'get_vod_streams',
+  'get_series',
+  'get_live_categories',
+  'get_vod_categories',
+  'get_series_categories',
+]);
+
 async function callNativeXtream<T>(
   serverUrl: string,
   username: string,
@@ -80,15 +89,30 @@ async function callNativeXtream<T>(
   params?: Record<string, string | number>,
 ): Promise<T> {
   const targetUrl = buildDirectXtreamUrl(serverUrl, username, password, action, params);
+  const timeoutMs = action && LARGE_NATIVE_ACTIONS.has(action) ? 60_000 : 25_000;
+
   let res: { status: number; data: unknown };
   try {
-    res = await nativeHttpGet(targetUrl, 20_000);
+    res = await nativeHttpGet(targetUrl, timeoutMs);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/timeout|timed out/i.test(msg)) {
+    const parsedTarget = new URL(targetUrl);
+    if (!/timeout|timed out/i.test(msg) && !parsedTarget.port) {
+      try {
+        parsedTarget.protocol = parsedTarget.protocol === 'http:' ? 'https:' : 'http:';
+        res = await nativeHttpGet(parsedTarget.toString(), timeoutMs);
+      } catch (altErr) {
+        const altMsg = altErr instanceof Error ? altErr.message : String(altErr);
+        if (/timeout|timed out/i.test(altMsg)) {
+          throw { code: 'TIMEOUT', message: altMsg };
+        }
+        throw { code: 'UNREACHABLE', message: altMsg };
+      }
+    } else if (/timeout|timed out/i.test(msg)) {
       throw { code: 'TIMEOUT', message: msg };
+    } else {
+      throw { code: 'UNREACHABLE', message: msg };
     }
-    throw { code: 'UNREACHABLE', message: msg };
   }
 
   if (res.status === 401 || res.status === 403) {

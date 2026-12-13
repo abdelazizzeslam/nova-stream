@@ -9,6 +9,7 @@ import {
   Trash2,
   Tv,
   Users,
+  QrCode,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
@@ -37,6 +38,7 @@ export const OnboardingScreen: React.FC = () => {
   const [serverUrl, setServerUrl] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [errorText, setErrorText] = useState('');
+  const [showMobileQr, setShowMobileQr] = useState(false);
   const xtreamSubmitRef = useRef<HTMLButtonElement | null>(null);
   const m3uSubmitRef = useRef<HTMLButtonElement | null>(null);
 
@@ -438,14 +440,25 @@ export const OnboardingScreen: React.FC = () => {
           )}
         </section>
 
-        {/* QR Code Quick Login Panel */}
-        <aside className="lg:col-span-4">
-          <QrPairingPanel onCredentialsReceived={handleCredentialsReceived} />
+        {/* Mobile QR Toggle + QR Code Quick Login Panel (Always visible on Desktop/TV, collapsed by default on Mobile) */}
+        <aside className="lg:col-span-4 space-y-3">
+          <button
+            type="button"
+            data-testid="btn-toggle-mobile-qr"
+            onClick={() => setShowMobileQr((v) => !v)}
+            className="md:hidden w-full py-3 px-4 rounded-2xl bg-[#162033] border border-[#2A3B5C] text-sm font-bold text-[#67E8F9] flex items-center justify-center gap-2"
+          >
+            <QrCode className="w-4 h-4" />
+            <span>{showMobileQr ? t.hideQrPairingMobile : t.showQrPairingMobile}</span>
+          </button>
+          <div className={showMobileQr ? 'block' : 'hidden md:block'}>
+            <QrPairingPanel onCredentialsReceived={handleCredentialsReceived} />
+          </div>
         </aside>
       </main>
 
       <footer className="relative z-10 max-w-6xl w-full mx-auto text-center text-xs text-[#94A3B8]">
-        CINEVA • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture
+        CINEVA IPTV • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture
       </footer>
     </div>
   );

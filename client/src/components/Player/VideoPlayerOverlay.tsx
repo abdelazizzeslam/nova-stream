@@ -4,7 +4,9 @@ import {
   ChevronDown,
   ChevronUp,
   List,
+  Maximize,
   Maximize2,
+  Minimize,
   Moon,
   Pause,
   PictureInPicture2,
@@ -42,6 +44,8 @@ export const VideoPlayerOverlay: React.FC = () => {
   const t = getTranslator(lang);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
   const trackCtrlRef = useRef<{
     setAudioTrack: (id: number) => void;
     setSubtitleTrack: (id: number) => void;
@@ -49,6 +53,8 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const [playing, setPlaying] = useState(true);
   const [buffering, setBuffering] = useState(true);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [resolution, setResolution] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -86,8 +92,41 @@ export const VideoPlayerOverlay: React.FC = () => {
     setAspectRatio(defaultAspectRatio);
     setNextEpCountdown(null);
     setDrawerOpen(false);
-    setRouteOverride(null);
+    setControlsVisible(true);
+    if (playerRequest) {
+      setRouteOverride(null);
+    }
   }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode]);
+
+  const bumpControlsTimer = useCallback(() => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (playing && !drawerOpen && nextEpCountdown === null) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 3000);
+    }
+  }, [playing, drawerOpen, nextEpCountdown]);
+
+  useEffect(() => {
+    if (!playerRequest) return;
+    bumpControlsTimer();
+    return () => {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, [playerRequest, bumpControlsTimer]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   // Sleep Timer countdown
   useEffect(() => {
@@ -243,6 +282,23 @@ export const VideoPlayerOverlay: React.FC = () => {
     }
   };
 
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (overlayRef.current?.requestFullscreen) {
+        await overlayRef.current.requestFullscreen();
+        return;
+      }
+      const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+      vid?.webkitEnterFullscreen?.();
+    } catch {
+      // ignore fullscreen errors
+    }
+  };
+
   const handleEnded = () => {
     if (playerRequest.mediaType === 'episode' && playerRequest.nextEpisode && autoPlayNextEpisode) {
       setNextEpCountdown(10);
@@ -262,12 +318,25 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   return (
     <div
+      ref={overlayRef}
       data-focus-scope="modal"
       data-testid="video-player-overlay"
+      onMouseMove={bumpControlsTimer}
+      onKeyDown={bumpControlsTimer}
       className="fixed inset-0 z-[90] bg-black flex flex-col justify-between select-none"
     >
-      {/* Video Surface */}
-      <div className="absolute inset-0 flex items-center justify-center bg-black">
+      {/* Video Surface (Tap to toggle controls on touchscreens) */}
+      <div
+        className="absolute inset-0 flex items-center justify-center bg-black"
+        onClick={() => {
+          if (controlsVisible) {
+            if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+            setControlsVisible(false);
+          } else {
+            bumpControlsTimer();
+          }
+        }}
+      >
         <StreamVideo
           rawUrl={playerRequest.rawUrl}
           fallbackTsUrl={playerRequest.fallbackTsUrl}
@@ -302,14 +371,22 @@ export const VideoPlayerOverlay: React.FC = () => {
       </div>
 
       {/* Top Gradient Header */}
-      <div className="relative z-10 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-4 sm:p-6 flex items-center justify-between gap-4">
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          bumpControlsTimer();
+        }}
+        className={`relative z-10 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-3 sm:p-6 flex items-center justify-between gap-3 transition-opacity duration-200 ${
+          controlsVisible || !playing || drawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             data-focusable="true"
             data-testid="btn-player-close"
             onClick={() => closePlayer()}
-            className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-white"
             aria-label={t.close}
           >
             <X className="w-5 h-5" />
@@ -437,7 +514,15 @@ export const VideoPlayerOverlay: React.FC = () => {
       )}
 
       {/* Bottom Controls Bar */}
-      <div className="relative z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-4 sm:p-6 space-y-3">
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          bumpControlsTimer();
+        }}
+        className={`relative z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3 sm:p-6 space-y-3 transition-opacity duration-200 ${
+          controlsVisible || !playing || drawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
         {/* Scrubber for VOD / Series */}
         {playerRequest.mediaType !== 'live' && duration > 0 && (
           <div className="flex items-center gap-3 text-xs text-slate-300" dir="ltr">
@@ -465,10 +550,10 @@ export const VideoPlayerOverlay: React.FC = () => {
                 type="button"
                 data-focusable="true"
                 onClick={() => seekBy(-10)}
-                className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-white"
                 title="-10s"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-5 h-5" />
               </button>
             )}
 
@@ -477,10 +562,10 @@ export const VideoPlayerOverlay: React.FC = () => {
               data-focusable="true"
               data-testid="btn-player-playpause"
               onClick={togglePlay}
-              className="p-3 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
+              className="min-h-[46px] min-w-[46px] flex items-center justify-center rounded-2xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] font-bold"
               aria-label="Play / Pause"
             >
-              {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-slate-950" />}
+              {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-[#030712]" />}
             </button>
 
             {playerRequest.mediaType !== 'live' && (
@@ -488,10 +573,10 @@ export const VideoPlayerOverlay: React.FC = () => {
                 type="button"
                 data-focusable="true"
                 onClick={() => seekBy(10)}
-                className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-white"
                 title="+10s"
               >
-                <RotateCw className="w-4 h-4" />
+                <RotateCw className="w-5 h-5" />
               </button>
             )}
 
@@ -500,7 +585,7 @@ export const VideoPlayerOverlay: React.FC = () => {
               type="button"
               data-focusable="true"
               onClick={() => setMuted((m) => !m)}
-              className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-white"
             >
               {muted || volume === 0 ? (
                 <VolumeX className="w-4 h-4 text-rose-300" />
@@ -561,9 +646,9 @@ export const VideoPlayerOverlay: React.FC = () => {
               type="button"
               data-focusable="true"
               onClick={cycleAspectRatio}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-4 h-4" />
               <span>
                 {aspectRatio === 'fit'
                   ? t.aspectFit
@@ -577,9 +662,9 @@ export const VideoPlayerOverlay: React.FC = () => {
               type="button"
               data-focusable="true"
               onClick={cycleSleepTimer}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
             >
-              <Moon className="w-3.5 h-3.5 text-indigo-300" />
+              <Moon className="w-4 h-4 text-[#A5B4FC]" />
               <span>
                 {sleepMinutes ? `${sleepMinutes} ${t.minutes}` : t.sleepTimer}
               </span>
@@ -590,12 +675,24 @@ export const VideoPlayerOverlay: React.FC = () => {
                 type="button"
                 data-focusable="true"
                 onClick={() => void togglePiP()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
               >
                 <PictureInPicture2 className="w-4 h-4" />
                 <span className="hidden sm:inline">{t.pip}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-focusable="true"
+              data-testid="btn-player-fullscreen"
+              onClick={() => void toggleFullscreen()}
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
+              aria-label={t.fullscreen}
+              title={t.fullscreen}
+            >
+              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+            </button>
           </div>
         </div>
       </div>

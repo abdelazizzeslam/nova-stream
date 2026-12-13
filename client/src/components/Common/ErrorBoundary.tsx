@@ -16,7 +16,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error) {
-    console.error('CINEVA UI ErrorBoundary caught:', error);
+    console.error('CINEVA IPTV UI ErrorBoundary caught:', error);
   }
 
   render() {
@@ -24,7 +24,7 @@ export class ErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen bg-[#070B14] text-slate-100 flex items-center justify-center p-6">
           <div className="glass-card rounded-2xl p-8 max-w-md w-full text-center space-y-4">
-            <h1 className="text-2xl font-bold text-cyan-400">CINEVA</h1>
+            <h1 className="text-2xl font-bold text-cyan-400">CINEVA IPTV</h1>
             <p className="text-slate-300 text-sm">{this.state.message}</p>
             <button
               type="button"

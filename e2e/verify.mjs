@@ -342,10 +342,46 @@ async function run() {
     assert.equal(tvPairStatus?.trim(), 'نشط', 'TV must login to active Dashboard on submit');
     await tvContext.close();
 
+    // 13. Mobile Viewport (390x844) UX -> collapsed QR toggle, bottom nav, mobile categories drawer, zero overflow
+    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mobilePage = await mobileContext.newPage();
+    mobilePage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[mobilePage] ${msg.text()}`);
+    });
+    mobilePage.on('pageerror', (err) => pageErrors.push(`[mobilePage] ${String(err)}`));
+
+    await mobilePage.goto(APP_URL, { waitUntil: 'networkidle' });
+    await mobilePage.getByTestId('btn-toggle-mobile-qr').waitFor({ state: 'visible' });
+    const qrHiddenByDefault = await mobilePage.getByTestId('pairing-code').isVisible();
+    assert.equal(qrHiddenByDefault, false, 'QR panel must be collapsed by default on mobile');
+
+    const mobileOnboardOverflow = await mobilePage.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2,
+    );
+    assert.equal(mobileOnboardOverflow, false, 'Mobile onboarding must not overflow horizontally');
+
+    await mobilePage.getByTestId('input-server-url').fill(MOCK_URL);
+    await mobilePage.getByTestId('input-username').fill('demo');
+    await mobilePage.getByTestId('input-password').fill('demo123');
+    await mobilePage.getByTestId('btn-xtream-submit').click();
+
+    await mobilePage.getByTestId('mobile-bottom-nav').waitFor({ state: 'visible', timeout: 15_000 });
+    const mobileDashOverflow = await mobilePage.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2,
+    );
+    assert.equal(mobileDashOverflow, false, 'Mobile dashboard must not overflow horizontally');
+
+    await mobilePage.getByTestId('mobile-nav-movies').click();
+    await mobilePage.getByTestId('btn-mobile-categories').waitFor({ state: 'visible' });
+    await mobilePage.getByTestId('btn-mobile-categories').click();
+    await mobilePage.getByTestId('mobile-categories-drawer').waitFor({ state: 'visible' });
+    await mobilePage.getByTestId('btn-close-mobile-categories').click();
+    await mobileContext.close();
+
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
 
-    console.log('E2E VERIFICATION PASSED: All 12 checks succeeded with 0 console/page errors.');
+    console.log('E2E VERIFICATION PASSED: All 13 checks succeeded with 0 console/page errors.');
   } catch (err) {
     console.error('E2E VERIFICATION FAILED:', err);
     console.error('--- Mock Xtream Logs ---\n', mockLogs);

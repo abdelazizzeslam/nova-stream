@@ -20,8 +20,8 @@ export default defineConfig({
         'icon-512.png',
       ],
       manifest: {
-        name: 'CINEVA',
-        short_name: 'CINEVA',
+        name: 'CINEVA IPTV',
+        short_name: 'CINEVA IPTV',
         description: 'سينيفا — مشغّل البث والسينما الذكي',
         theme_color: '#070B14',
         background_color: '#070B14',

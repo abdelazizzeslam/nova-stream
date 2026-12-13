@@ -2,9 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Clapperboard,
+  Film,
+  Home,
   RefreshCw,
   Search,
   Settings,
+  Tv,
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
@@ -20,6 +24,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
   const navigate = useAppStore((s) => s.navigate);
   const goBack = useAppStore((s) => s.goBack);
+  const searchOpen = useAppStore((s) => s.searchOpen);
   const setSearchOpen = useAppStore((s) => s.setSearchOpen);
   const t = getTranslator(lang);
 
@@ -75,17 +80,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   return (
     <div className="min-h-screen bg-[#070B14] text-white flex flex-col">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-40 bg-[#0B1221] border-b border-[#2A3B5C] px-4 sm:px-8 py-3">
-        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+      {/* Top Bar (Clean on Mobile, Full Toolbar on Desktop/TV) */}
+      <header className="sticky top-0 z-40 bg-[#0B1221] border-b border-[#2A3B5C] px-3 sm:px-8 py-2.5 sm:py-3">
+        <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {activeScreen !== 'dashboard' && (
               <button
                 type="button"
                 data-focusable="true"
                 data-testid="btn-nav-back"
                 onClick={() => goBack()}
-                className="p-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-white"
+                className="p-2 sm:p-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-white shrink-0"
                 aria-label={t.back}
               >
                 <BackIcon className="w-5 h-5" />
@@ -96,42 +101,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               data-focusable="true"
               onClick={() => navigate('dashboard')}
-              className="flex items-center gap-2.5 rounded-xl px-2 py-1 bg-[#0B1221] text-white"
+              className="flex items-center gap-2 sm:gap-2.5 rounded-xl px-1.5 py-1 bg-[#0B1221] text-white min-w-0"
             >
-              <CinevaMark className="w-10 h-10 shrink-0" />
-              <span className="text-lg sm:text-xl font-extrabold tracking-wider text-white">
+              <CinevaMark className="w-9 h-9 sm:w-10 sm:h-10 shrink-0" />
+              <span className="text-base sm:text-xl font-extrabold tracking-wider text-white truncate">
                 {t.appName}
               </span>
             </button>
 
-            <div className="hidden md:flex items-center gap-2 text-xs text-[#CBD5E1] border-s border-[#2A3B5C] ps-3">
+            <div className="hidden md:flex items-center gap-2 text-xs text-[#CBD5E1] border-s border-[#2A3B5C] ps-3 shrink-0">
               <span className="font-bold text-white">{formattedClock}</span>
               <span>•</span>
               <span>{formattedDate}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5">
-            {/* Global Search Trigger */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Global Search Trigger (hidden on mobile since bottom nav has Search) */}
             <button
               type="button"
               data-focusable="true"
               data-testid="btn-global-search"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs sm:text-sm font-bold text-white"
+              className="hidden md:flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs sm:text-sm font-bold text-white"
             >
               <Search className="w-4 h-4 text-[#22D3EE]" />
-              <span className="hidden sm:inline">{t.globalSearch}</span>
+              <span>{t.globalSearch}</span>
             </button>
 
-            {/* Sync Button + Timestamp */}
+            {/* Sync Button + Timestamp (hidden on mobile to keep top header ultra-clean) */}
             <button
               type="button"
               data-focusable="true"
               data-testid="btn-sync"
               disabled={isSyncing}
               onClick={() => void syncActiveProfile(true)}
-              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white disabled:opacity-60"
+              className="hidden md:flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white disabled:opacity-60"
               title={`${t.lastUpdated}: ${lastSyncStr}`}
             >
               <RefreshCw className={`w-4 h-4 text-[#22D3EE] ${isSyncing ? 'animate-spin' : ''}`} />
@@ -199,9 +204,98 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-8 py-6">
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-8 pt-4 sm:py-6 pb-24 md:pb-6">
         {children}
       </main>
+
+      {/* Mobile-First Bottom Navigation Bar (< 768px) */}
+      <nav
+        data-testid="mobile-bottom-nav"
+        aria-label="Mobile Navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#0B1221] border-t border-[#2A3B5C] px-2 py-1.5"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          <button
+            type="button"
+            data-testid="mobile-nav-home"
+            onClick={() => {
+              setSearchOpen(false);
+              navigate('dashboard');
+            }}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold ${
+              activeScreen === 'dashboard' && !searchOpen
+                ? 'bg-[#083344] text-[#22D3EE]'
+                : 'text-[#CBD5E1]'
+            }`}
+          >
+            <Home className="w-5 h-5 mb-0.5" />
+            <span className="truncate">{t.navHome}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-nav-live"
+            onClick={() => {
+              setSearchOpen(false);
+              navigate('live');
+            }}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold ${
+              activeScreen === 'live' && !searchOpen
+                ? 'bg-[#083344] text-[#22D3EE]'
+                : 'text-[#CBD5E1]'
+            }`}
+          >
+            <Tv className="w-5 h-5 mb-0.5" />
+            <span className="truncate">{t.navLive}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-nav-movies"
+            onClick={() => {
+              setSearchOpen(false);
+              navigate('movies');
+            }}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold ${
+              activeScreen === 'movies' && !searchOpen
+                ? 'bg-[#1E1B4B] text-[#A5B4FC]'
+                : 'text-[#CBD5E1]'
+            }`}
+          >
+            <Film className="w-5 h-5 mb-0.5" />
+            <span className="truncate">{t.navMovies}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-nav-series"
+            onClick={() => {
+              setSearchOpen(false);
+              navigate('series');
+            }}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold ${
+              activeScreen === 'series' && !searchOpen
+                ? 'bg-[#2E1065] text-[#C4B5FD]'
+                : 'text-[#CBD5E1]'
+            }`}
+          >
+            <Clapperboard className="w-5 h-5 mb-0.5" />
+            <span className="truncate">{t.navSeries}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-nav-search"
+            onClick={() => setSearchOpen(true)}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold ${
+              searchOpen ? 'bg-[#083344] text-[#22D3EE]' : 'text-[#CBD5E1]'
+            }`}
+          >
+            <Search className="w-5 h-5 mb-0.5" />
+            <span className="truncate">{t.navSearch}</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 };
