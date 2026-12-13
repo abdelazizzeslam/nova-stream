@@ -4,15 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#070B14" />
-    <link rel="icon" type="image/svg+xml" href="/icon-192.svg" />
-    <link rel="apple-touch-icon" href="/icon-192.svg" />
+    <meta name="application-name" content="CINEVA" />
+    <meta property="og:title" content="CINEVA — سينيفا" />
+    <meta property="og:image" content="/icon-512.png" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
-    <title>NOVA STREAM — مشغل البث الذكي</title>
+    <title>CINEVA — سينيفا</title>
   </head>
   <body class="bg-[#070B14] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
     <div id="root"></div>
@@ -29,8 +34,8 @@
           };
           root.innerHTML =
             '<div style="min-height:100vh;background:#070B14;color:#f1f5f9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;direction:rtl;">' +
-              '<div style="max-width:560px;width:100%;background:#0F172A;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:24px;">' +
-                '<h2 style="margin:0 0 8px 0;color:#22d3ee;font-size:20px;">NOVA STREAM — Boot Error</h2>' +
+              '<div style="max-width:560px;width:100%;background:#0F172A;border:1px solid #2A3B5C;border-radius:16px;padding:24px;">' +
+                '<h2 style="margin:0 0 8px 0;color:#22d3ee;font-size:20px;">CINEVA — Boot Error</h2>' +
                 '<p style="margin:0 0 12px 0;font-size:14px;color:#cbd5e1;">تعذر تشغيل الواجهة على هذا المتصفح:</p>' +
                 '<pre style="white-space:pre-wrap;word-break:break-word;background:#020617;color:#fda4af;padding:12px;border-radius:10px;font-size:12px;direction:ltr;text-align:left;">' +
                   esc(msg || 'Unknown error') + (detail ? '\n' + esc(detail) : '') +

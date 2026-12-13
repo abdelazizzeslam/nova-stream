@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Play,
   RefreshCw,
   Search,
   Settings,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
+import { CinevaMark } from '../Common/CinevaLogo';
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const lang = useAppStore((s) => s.language);
@@ -98,10 +98,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={() => navigate('dashboard')}
               className="flex items-center gap-2.5 rounded-xl px-2 py-1 bg-[#0B1221] text-white"
             >
-              <div className="w-9 h-9 rounded-xl bg-[#06B6D4] flex items-center justify-center">
-                <Play className="w-4 h-4 text-[#030712] fill-[#030712]" />
-              </div>
-              <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white">
+              <CinevaMark className="w-10 h-10 shrink-0" />
+              <span className="text-lg sm:text-xl font-extrabold tracking-wider text-white">
                 {t.appName}
               </span>
             </button>

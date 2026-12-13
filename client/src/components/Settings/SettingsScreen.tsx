@@ -57,7 +57,7 @@ export const SettingsScreen: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'nova-stream-settings.json';
+    a.download = 'cineva-settings.json';
     a.click();
     URL.revokeObjectURL(url);
     addToast(t.settingsExported, 'success');

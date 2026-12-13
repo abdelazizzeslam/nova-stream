@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Tv } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { submitPairingCredentials } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { cleanCredential, sanitizeM3uUrl, sanitizeServerUrl } from '../../utils/xtream';
+import { CinevaMark } from '../Common/CinevaLogo';
 
 interface PairSubmitPageProps {
   code: string;
@@ -90,9 +91,7 @@ export const PairSubmitPage: React.FC<PairSubmitPageProps> = ({ code }) => {
     <div className="min-h-screen bg-[#070B14] text-slate-100 flex items-center justify-center p-4">
       <div className="glass-card-elevated rounded-3xl max-w-md w-full p-6 space-y-5">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-indigo-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-            <Tv className="w-6 h-6 text-slate-950" />
-          </div>
+          <CinevaMark className="w-11 h-11 shrink-0" />
           <div>
             <h1 className="text-lg font-extrabold">{t.qrPhoneTitle}</h1>
             <p className="text-xs text-slate-400">

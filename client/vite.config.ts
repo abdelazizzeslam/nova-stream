@@ -12,11 +12,17 @@ export default defineConfig({
     }),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.svg', 'icon-512.svg'],
+      includeAssets: [
+        'favicon.ico',
+        'favicon-32x32.png',
+        'apple-touch-icon.png',
+        'icon-192.png',
+        'icon-512.png',
+      ],
       manifest: {
-        name: 'NOVA STREAM — مشغل البث الذكي',
-        short_name: 'NOVA STREAM',
-        description: 'Cross-Platform IPTV Media Player for Smart TVs, Mobile, and Desktop',
+        name: 'CINEVA',
+        short_name: 'CINEVA',
+        description: 'سينيفا — مشغّل البث والسينما الذكي',
         theme_color: '#070B14',
         background_color: '#070B14',
         display: 'standalone',
@@ -24,21 +30,21 @@ export default defineConfig({
         start_url: '/',
         icons: [
           {
-            src: '/icon-192.svg',
+            src: '/icon-192.png',
             sizes: '192x192',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'any maskable',
           },
           {
-            src: '/icon-512.svg',
+            src: '/icon-512.png',
             sizes: '512x512',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'any maskable',
           },
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
         navigateFallbackDenylist: [/^\/api\//],
       },
     }),

@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.novastream.iptv',
-  appName: 'NOVA STREAM',
+  appId: 'com.cineva.stream',
+  appName: 'CINEVA',
   webDir: 'dist',
   server: {
     androidScheme: 'http',

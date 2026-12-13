@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="tileBg" cx="30%" cy="25%" r="85%">
+      <stop offset="0%" stop-color="#141E38" />
+      <stop offset="60%" stop-color="#0A0F1E" />
+      <stop offset="100%" stop-color="#050811" />
+    </radialGradient>
+    <linearGradient id="cinevaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="45%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="playGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#A78BFA" />
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.55" />
+    </linearGradient>
+  </defs>
+
+  <!-- Opaque Smart TV / iOS Rounded Tile -->
+  <rect width="512" height="512" rx="112" fill="url(#tileBg)" />
+  <rect
+    x="10"
+    y="10"
+    width="492"
+    height="492"
+    rx="102"
+    fill="none"
+    stroke="url(#rimGrad)"
+    stroke-width="6"
+  />
+
+  <!-- Bold Geometric "C" Emblem -->
+  <path
+    d="M 358 158
+       A 138 138 0 1 0 358 354"
+    fill="none"
+    stroke="url(#cinevaGrad)"
+    stroke-width="62"
+    stroke-linecap="round"
+  />
+
+  <!-- Fused Cinema Play Triangle / Broadcast Wave Inside -->
+  <path
+    d="M 226 196
+       L 354 256
+       L 226 316
+       Z"
+    fill="url(#playGrad)"
+  />
+  <!-- Subtle Inner Broadcast Arc -->
+  <path
+    d="M 382 214 A 62 62 0 0 1 382 298"
+    fill="none"
+    stroke="#22D3EE"
+    stroke-width="18"
+    stroke-linecap="round"
+  />
+</svg>

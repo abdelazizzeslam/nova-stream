@@ -6,7 +6,6 @@ import {
   Globe,
   Link2,
   Loader2,
-  Play,
   Trash2,
   Tv,
   Users,
@@ -14,6 +13,7 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { formatExpiryDate, isSubscriptionExpired, sanitizeServerUrl } from '../../utils/xtream';
+import { CinevaMark } from '../Common/CinevaLogo';
 import { QrPairingPanel, type PairingReceivedPayload } from './QrPairingPanel';
 
 export const OnboardingScreen: React.FC = () => {
@@ -108,11 +108,9 @@ export const OnboardingScreen: React.FC = () => {
       {/* Top Header */}
       <header className="relative z-10 max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#06B6D4] flex items-center justify-center">
-            <Play className="w-5 h-5 text-[#030712] fill-[#030712]" />
-          </div>
+          <CinevaMark className="w-12 h-12 shrink-0" />
           <div>
-            <div className="text-xl font-extrabold tracking-wide text-white">{t.appName}</div>
+            <div className="text-2xl font-extrabold tracking-wider text-white">{t.appName}</div>
             <div className="text-xs text-[#CBD5E1]">{t.tagline}</div>
           </div>
         </div>
@@ -447,7 +445,7 @@ export const OnboardingScreen: React.FC = () => {
       </main>
 
       <footer className="relative z-10 max-w-6xl w-full mx-auto text-center text-xs text-[#94A3B8]">
-        NOVA STREAM • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture
+        CINEVA • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture
       </footer>
     </div>
   );

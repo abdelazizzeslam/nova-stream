@@ -2,8 +2,8 @@ import type { AppErrorCode, Language } from '../types/iptv';
 
 export const translations = {
   ar: {
-    appName: 'NOVA STREAM',
-    tagline: 'مشغل البث الذكي عبر المنصات',
+    appName: 'CINEVA',
+    tagline: 'سينيفا — مشغّل البث والسينما الذكي',
     back: 'رجوع',
     close: 'إغلاق',
     cancel: 'إلغاء',
@@ -27,7 +27,7 @@ export const translations = {
     settings: 'الإعدادات',
 
     // Onboarding
-    welcomeTitle: 'مرحباً بك في NOVA STREAM',
+    welcomeTitle: 'مرحباً بك في CINEVA',
     welcomeSubtitle: 'أدخل بيانات اشتراكك الخاصة للبدء — بدون أي محتوى مدمج مسبقاً',
     tabXtream: 'Xtream Codes API',
     tabM3u: 'رابط M3U',
@@ -191,8 +191,8 @@ export const translations = {
     settingsImported: 'تم استيراد الإعدادات بنجاح',
   },
   en: {
-    appName: 'NOVA STREAM',
-    tagline: 'Cross-Platform Smart IPTV Player',
+    appName: 'CINEVA',
+    tagline: 'Smart Cinema & Live TV Player',
     back: 'Back',
     close: 'Close',
     cancel: 'Cancel',
@@ -215,7 +215,7 @@ export const translations = {
     switchProfile: 'Switch Account',
     settings: 'Settings',
 
-    welcomeTitle: 'Welcome to NOVA STREAM',
+    welcomeTitle: 'Welcome to CINEVA',
     welcomeSubtitle: 'Enter your own IPTV credentials to begin — zero preloaded content',
     tabXtream: 'Xtream Codes API',
     tabM3u: 'M3U URL',
