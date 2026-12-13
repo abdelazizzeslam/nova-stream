@@ -1,0 +1,244 @@
+import type {
+  AppError,
+  Language,
+  PlaybackMode,
+  StreamRoute,
+  UserProfile,
+  XtreamUserInfo,
+} from '../types/iptv';
+
+/**
+ * Smart Xtream Server URL Sanitizer:
+ * - Trims whitespace
+ * - Prepends http:// when protocol is missing
+ * - Strips trailing slashes and accidental /player_api.php suffix
+ */
+export function sanitizeServerUrl(raw: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    throw new Error('Server URL is required');
+  }
+
+  const hasExplicitScheme =
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(trimmed) ||
+    /^(javascript|data|file|ftp|mailto):/i.test(trimmed);
+  const withScheme = hasExplicitScheme ? trimmed : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error('Invalid server URL');
+  }
+
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    throw new Error('Unsupported URL protocol');
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/player_api\.php$/i, '').replace(/\/+$/, '');
+  return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+}
+
+export function isSubscriptionExpired(userInfo?: Partial<XtreamUserInfo> | null): boolean {
+  if (!userInfo) return false;
+  if (String(userInfo.status || '').toLowerCase() === 'expired') {
+    return true;
+  }
+  if (userInfo.exp_date && userInfo.exp_date !== 'null') {
+    const expSeconds = Number(userInfo.exp_date);
+    if (Number.isFinite(expSeconds) && expSeconds > 0 && expSeconds * 1000 < Date.now()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function classifyXtreamError(
+  err: unknown,
+  userInfo?: Partial<XtreamUserInfo> | null,
+): AppError {
+  if (userInfo) {
+    if (Number(userInfo.auth) === 0) {
+      return { code: 'UNAUTHORIZED', message: 'Invalid username or password' };
+    }
+    if (isSubscriptionExpired(userInfo)) {
+      return { code: 'EXPIRED', message: 'Subscription expired' };
+    }
+  }
+
+  if (err && typeof err === 'object') {
+    const maybeCode = (err as { code?: string }).code;
+    const maybeMsg = (err as { message?: string }).message || '';
+    if (maybeCode === 'UNAUTHORIZED') return { code: 'UNAUTHORIZED', message: maybeMsg || 'Unauthorized' };
+    if (maybeCode === 'EXPIRED') return { code: 'EXPIRED', message: maybeMsg || 'Expired' };
+    if (maybeCode === 'TIMEOUT') return { code: 'TIMEOUT', message: maybeMsg || 'Timeout' };
+    if (maybeCode === 'INVALID_JSON') return { code: 'INVALID_JSON', message: maybeMsg || 'Malformed JSON' };
+    if (maybeCode === 'INVALID_URL') return { code: 'INVALID_URL', message: maybeMsg || 'Invalid URL' };
+    if (maybeCode === 'UNREACHABLE') return { code: 'UNREACHABLE', message: maybeMsg || 'Unreachable' };
+    if (/invalid.*url/i.test(maybeMsg) || /required/i.test(maybeMsg)) {
+      return { code: 'INVALID_URL', message: maybeMsg };
+    }
+    if (/timeout|abort/i.test(maybeMsg)) {
+      return { code: 'TIMEOUT', message: maybeMsg };
+    }
+    if (/json/i.test(maybeMsg)) {
+      return { code: 'INVALID_JSON', message: maybeMsg };
+    }
+    if (/401|403|unauthorized|invalid username/i.test(maybeMsg)) {
+      return { code: 'UNAUTHORIZED', message: maybeMsg };
+    }
+    if (maybeMsg) {
+      return { code: 'UNREACHABLE', message: maybeMsg };
+    }
+  }
+
+  return { code: 'UNKNOWN', message: String(err || 'Unknown error') };
+}
+
+/**
+ * Strictly sorts VOD/Series items by numeric timestamp descending (`added` or `last_modified`)
+ * so the newest releases on the user's Xtream server always appear first.
+ */
+export function sortRecentlyAdded<
+  T extends { added?: string | number; last_modified?: string | number },
+>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    const ta = Number(a.added ?? a.last_modified ?? 0) || 0;
+    const tb = Number(b.added ?? b.last_modified ?? 0) || 0;
+    return tb - ta;
+  });
+}
+
+/**
+ * Decodes Base64 strings returned by Xtream `get_short_epg` safely with full UTF-8 support.
+ */
+export function decodeBase64Utf8(value: string | undefined | null): string {
+  if (!value) return '';
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return value;
+  }
+}
+
+export function buildProxiedUrl(
+  rawUrl: string,
+  useProxy: boolean,
+  proxyBaseUrl = '',
+): string {
+  if (!rawUrl) return '';
+  if (!useProxy) return rawUrl;
+  const cleanPrefix = proxyBaseUrl.trim().replace(/\/+$/, '');
+  return `${cleanPrefix}/api/stream?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function isProtocolCompatible(streamUrl: string, pageProtocol?: string): boolean {
+  const trimmed = (streamUrl || '').trim();
+  if (!trimmed) return true;
+  if (!pageProtocol || pageProtocol === 'http:') return true;
+  if (pageProtocol === 'https:') {
+    return /^https:\/\//i.test(trimmed);
+  }
+  return true;
+}
+
+export function resolveInitialStreamRoute(
+  rawUrl: string,
+  playbackMode: PlaybackMode,
+  options?: { isNative?: boolean; pageProtocol?: string },
+): StreamRoute {
+  if (options?.isNative) return 'direct';
+  if (playbackMode === 'direct') return 'direct';
+  if (playbackMode === 'proxy') return 'proxy';
+  return isProtocolCompatible(rawUrl, options?.pageProtocol) ? 'direct' : 'proxy';
+}
+
+export function shouldFallbackToProxy(
+  currentRoute: StreamRoute,
+  playbackMode: PlaybackMode,
+  options?: { isNative?: boolean },
+): boolean {
+  if (options?.isNative) return false;
+  return playbackMode === 'smart' && currentRoute === 'direct';
+}
+
+export function resolveStreamUrl(
+  rawUrl: string,
+  route: StreamRoute,
+  proxyBaseUrl = '',
+): string {
+  if (!rawUrl) return '';
+  return route === 'proxy' ? buildProxiedUrl(rawUrl, true, proxyBaseUrl) : rawUrl;
+}
+
+export function buildLiveStreamUrl(
+  profile: UserProfile,
+  streamId: number,
+  ext: 'm3u8' | 'ts' = 'm3u8',
+  directSource?: string,
+): string {
+  if (profile.type === 'm3u' || directSource) {
+    return directSource || '';
+  }
+  const base = sanitizeServerUrl(profile.serverUrl || '');
+  return `${base}/live/${encodeURIComponent(profile.username || '')}/${encodeURIComponent(profile.password || '')}/${streamId}.${ext}`;
+}
+
+export function buildVodStreamUrl(
+  profile: UserProfile,
+  streamId: number,
+  containerExtension = 'mp4',
+  directSource?: string,
+): string {
+  if (directSource) return directSource;
+  const base = sanitizeServerUrl(profile.serverUrl || '');
+  const ext = (containerExtension || 'mp4').replace(/^\./, '');
+  return `${base}/movie/${encodeURIComponent(profile.username || '')}/${encodeURIComponent(profile.password || '')}/${streamId}.${ext}`;
+}
+
+export function buildSeriesEpisodeUrl(
+  profile: UserProfile,
+  episodeId: string,
+  containerExtension = 'mp4',
+): string {
+  const base = sanitizeServerUrl(profile.serverUrl || '');
+  const ext = (containerExtension || 'mp4').replace(/^\./, '');
+  return `${base}/series/${encodeURIComponent(profile.username || '')}/${encodeURIComponent(profile.password || '')}/${episodeId}.${ext}`;
+}
+
+export function formatExpiryDate(
+  expDate: string | number | null | undefined,
+  lang: Language,
+): string {
+  if (!expDate || expDate === 'null' || expDate === '0') {
+    return lang === 'ar' ? 'غير محدود' : 'Unlimited';
+  }
+  const num = Number(expDate);
+  if (!Number.isFinite(num) || num <= 0) {
+    return lang === 'ar' ? 'غير محدود' : 'Unlimited';
+  }
+  const date = new Date(num * 1000);
+  try {
+    return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(date);
+  } catch {
+    return date.toLocaleDateString();
+  }
+}
+
+export function formatDurationSeconds(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '00:00';
+  const secs = Math.floor(totalSeconds);
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}

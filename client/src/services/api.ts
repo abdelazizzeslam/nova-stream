@@ -1,0 +1,342 @@
+import type {
+  LiveCategory,
+  LiveStream,
+  SeriesCategory,
+  SeriesInfoResponse,
+  SeriesItem,
+  ShortEpgItem,
+  VodCategory,
+  VodInfoResponse,
+  VodStream,
+  XtreamAuthResponse,
+} from '../types/iptv';
+import { isNativePlatform, nativeHttpGet } from '../utils/platform';
+import { sanitizeServerUrl } from '../utils/xtream';
+
+function apiEndpoint(path: string, customProxyBase?: string): string {
+  const base = (customProxyBase || '').trim().replace(/\/+$/, '');
+  return `${base}${path}`;
+}
+
+async function postProxyJson<T>(
+  path: string,
+  body: Record<string, unknown>,
+  customProxyBase?: string,
+): Promise<T> {
+  const res = await fetch(apiEndpoint(path, customProxyBase), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const text = await res.text();
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw { code: 'INVALID_JSON', message: 'Invalid JSON response' };
+  }
+
+  if (!res.ok) {
+    const errObj = data as { code?: string; error?: string };
+    throw {
+      code: errObj?.code || (res.status === 401 ? 'UNAUTHORIZED' : 'UNREACHABLE'),
+      message: errObj?.error || `HTTP ${res.status}`,
+    };
+  }
+
+  return data as T;
+}
+
+function buildDirectXtreamUrl(
+  serverUrl: string,
+  username: string,
+  password: string,
+  action?: string,
+  params?: Record<string, string | number>,
+): string {
+  const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
+  const target = new URL(`${cleanBase}/player_api.php`);
+  target.searchParams.set('username', username.trim());
+  target.searchParams.set('password', password.trim());
+  if (action) {
+    target.searchParams.set('action', action);
+  }
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && k !== 'username' && k !== 'password' && k !== 'action') {
+        target.searchParams.set(k, String(v));
+      }
+    }
+  }
+  return target.toString();
+}
+
+async function callNativeXtream<T>(
+  serverUrl: string,
+  username: string,
+  password: string,
+  action?: string,
+  params?: Record<string, string | number>,
+): Promise<T> {
+  const targetUrl = buildDirectXtreamUrl(serverUrl, username, password, action, params);
+  let res: { status: number; data: unknown };
+  try {
+    res = await nativeHttpGet(targetUrl, 20_000);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/timeout|timed out/i.test(msg)) {
+      throw { code: 'TIMEOUT', message: msg };
+    }
+    throw { code: 'UNREACHABLE', message: msg };
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw { code: 'UNAUTHORIZED', message: 'Invalid credentials' };
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+  }
+
+  if (typeof res.data === 'string') {
+    try {
+      return JSON.parse(res.data) as T;
+    } catch {
+      throw { code: 'INVALID_JSON', message: 'Malformed JSON from upstream' };
+    }
+  }
+  if (res.data === null || res.data === undefined) {
+    throw { code: 'INVALID_JSON', message: 'Empty response from upstream' };
+  }
+  return res.data as T;
+}
+
+export async function authenticateXtream(
+  serverUrl: string,
+  username: string,
+  password: string,
+  customProxyBase?: string,
+): Promise<XtreamAuthResponse> {
+  if (isNativePlatform()) {
+    return callNativeXtream<XtreamAuthResponse>(serverUrl, username, password);
+  }
+  return postProxyJson<XtreamAuthResponse>(
+    '/api/xtream',
+    { serverUrl, username, password },
+    customProxyBase,
+  );
+}
+
+export async function fetchXtreamAction<T>(
+  serverUrl: string,
+  username: string,
+  password: string,
+  action: string,
+  params?: Record<string, string | number>,
+  customProxyBase?: string,
+): Promise<T> {
+  if (isNativePlatform()) {
+    return callNativeXtream<T>(serverUrl, username, password, action, params);
+  }
+  return postProxyJson<T>(
+    '/api/xtream',
+    { serverUrl, username, password, action, params },
+    customProxyBase,
+  );
+}
+
+export const fetchLiveCategories = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) => fetchXtreamAction<LiveCategory[]>(serverUrl, username, password, 'get_live_categories', undefined, proxyBase);
+
+export const fetchLiveStreams = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) => fetchXtreamAction<LiveStream[]>(serverUrl, username, password, 'get_live_streams', undefined, proxyBase);
+
+export const fetchVodCategories = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) => fetchXtreamAction<VodCategory[]>(serverUrl, username, password, 'get_vod_categories', undefined, proxyBase);
+
+export const fetchVodStreams = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) => fetchXtreamAction<VodStream[]>(serverUrl, username, password, 'get_vod_streams', undefined, proxyBase);
+
+export const fetchVodInfo = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  vodId: number,
+  proxyBase?: string,
+) =>
+  fetchXtreamAction<VodInfoResponse>(
+    serverUrl,
+    username,
+    password,
+    'get_vod_info',
+    { vod_id: vodId },
+    proxyBase,
+  );
+
+export const fetchSeriesCategories = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) =>
+  fetchXtreamAction<SeriesCategory[]>(
+    serverUrl,
+    username,
+    password,
+    'get_series_categories',
+    undefined,
+    proxyBase,
+  );
+
+export const fetchSeries = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+) => fetchXtreamAction<SeriesItem[]>(serverUrl, username, password, 'get_series', undefined, proxyBase);
+
+export const fetchSeriesInfo = (
+  serverUrl: string,
+  username: string,
+  password: string,
+  seriesId: number,
+  proxyBase?: string,
+) =>
+  fetchXtreamAction<SeriesInfoResponse>(
+    serverUrl,
+    username,
+    password,
+    'get_series_info',
+    { series_id: seriesId },
+    proxyBase,
+  );
+
+export async function fetchShortEpg(
+  serverUrl: string,
+  username: string,
+  password: string,
+  streamId: number,
+  proxyBase?: string,
+): Promise<ShortEpgItem[]> {
+  const res = await fetchXtreamAction<{ epg_listings?: ShortEpgItem[] }>(
+    serverUrl,
+    username,
+    password,
+    'get_short_epg',
+    { stream_id: streamId, limit: 4 },
+    proxyBase,
+  );
+  return Array.isArray(res?.epg_listings) ? res.epg_listings : [];
+}
+
+export async function fetchXmltvEpg(
+  serverUrl: string,
+  username: string,
+  password: string,
+  proxyBase?: string,
+): Promise<string> {
+  if (isNativePlatform()) {
+    const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
+    const target = new URL(`${cleanBase}/xmltv.php`);
+    target.searchParams.set('username', username.trim());
+    target.searchParams.set('password', password.trim());
+    const res = await nativeHttpGet(target.toString(), 30_000);
+    if (res.status < 200 || res.status >= 300) {
+      throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+    }
+    return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+  }
+  const res = await fetch(apiEndpoint('/api/epg', proxyBase), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverUrl, username, password }),
+  });
+  if (!res.ok) {
+    throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+  }
+  return res.text();
+}
+
+export async function fetchM3uPlaylist(url: string, proxyBase?: string): Promise<string> {
+  if (isNativePlatform()) {
+    const cleanUrl = sanitizeServerUrl(url);
+    const res = await nativeHttpGet(cleanUrl, 20_000);
+    if (res.status < 200 || res.status >= 300) {
+      throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+    }
+    return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+  }
+  const res = await fetch(apiEndpoint('/api/m3u', proxyBase), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) {
+    throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+  }
+  return res.text();
+}
+
+export async function createPairingSession(pairingBase?: string) {
+  const res = await fetch(apiEndpoint('/api/pair/create', pairingBase), { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to create pairing session');
+  return res.json() as Promise<{ code: string; expiresAt: number }>;
+}
+
+export async function getPairingStatus(code: string, pairingBase?: string) {
+  const res = await fetch(apiEndpoint(`/api/pair/${encodeURIComponent(code)}/status`, pairingBase));
+  return res.json() as Promise<{
+    status: 'pending' | 'completed' | 'expired' | 'not_found';
+    expiresAt?: number;
+    payload?:
+      | { type: 'xtream'; name?: string; serverUrl: string; username: string; password: string }
+      | { type: 'm3u'; name?: string; m3uUrl: string };
+  }>;
+}
+
+export async function submitPairingCredentials(
+  code: string,
+  payload:
+    | { type: 'xtream'; name?: string; serverUrl: string; username: string; password: string }
+    | { type: 'm3u'; name?: string; m3uUrl: string },
+  pairingBase?: string,
+) {
+  const res = await fetch(apiEndpoint(`/api/pair/${encodeURIComponent(code)}/submit`, pairingBase), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.reason || 'Pairing submit failed');
+  }
+  return res.json() as Promise<{ ok: boolean }>;
+}
+
+export async function ackPairingSession(code: string, pairingBase?: string) {
+  await fetch(apiEndpoint(`/api/pair/${encodeURIComponent(code)}/ack`, pairingBase), {
+    method: 'POST',
+  }).catch(() => {});
+}
+
+export async function getNetworkInfo(pairingBase?: string) {
+  const res = await fetch(apiEndpoint('/api/network-info', pairingBase));
+  if (!res.ok) return { lanIps: [] as string[], port: 7860 };
+  return res.json() as Promise<{ lanIps: string[]; port: number }>;
+}

@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import {
+  classifyXtreamError,
+  decodeBase64Utf8,
+  isProtocolCompatible,
+  isSubscriptionExpired,
+  resolveInitialStreamRoute,
+  resolveStreamUrl,
+  sanitizeServerUrl,
+  shouldFallbackToProxy,
+  sortRecentlyAdded,
+} from '../utils/xtream';
+import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
+import { parseM3uPlaylist } from '../utils/m3uParser';
+
+describe('Xtream URL Sanitizer', () => {
+  it('prepends http:// when omitted and strips trailing slashes', () => {
+    expect(sanitizeServerUrl('  iptv.example.com:8080/  ')).toBe('http://iptv.example.com:8080');
+    expect(sanitizeServerUrl('https://stream.myhost.tv///')).toBe('https://stream.myhost.tv');
+  });
+
+  it('strips accidental /player_api.php suffix', () => {
+    expect(sanitizeServerUrl('http://demo.tv:25461/player_api.php')).toBe('http://demo.tv:25461');
+  });
+
+  it('throws on empty or invalid URLs', () => {
+    expect(() => sanitizeServerUrl('')).toThrow();
+    expect(() => sanitizeServerUrl('ftp://bad.host')).toThrow();
+  });
+});
+
+describe('Arabic Search Normalization', () => {
+  it('normalizes Alef, Ta-Marbuta, Alef Maksura, and diacritics', () => {
+    expect(normalizeArabic('أَحْمَد')).toBe('احمد');
+    expect(normalizeArabic('مدرسة')).toBe('مدرسه');
+    expect(normalizeArabic('مستشفى')).toBe('مستشفي');
+    expect(fuzzyMatch('احمد', 'قناة أحمد الرياضية 1')).toBe(true);
+    expect(fuzzyMatch('الجزيره الاخباريه', 'الجزيرة الإخبارية HD')).toBe(true);
+    expect(fuzzyMatch('nova 4k', 'NOVA Sport 1 4K')).toBe(true);
+  });
+});
+
+describe('Recently Added Strict Descending Sorting', () => {
+  it('sorts numeric string and number timestamps strictly descending', () => {
+    const items = [
+      { id: 1, name: 'Old', added: '1700000100' },
+      { id: 2, name: 'Newest', added: '1799999999' },
+      { id: 3, name: 'Missing' },
+      { id: 4, name: 'Middle', added: 1750000000 },
+    ];
+    const sorted = sortRecentlyAdded(items);
+    expect(sorted.map((x) => x.name)).toEqual(['Newest', 'Middle', 'Old', 'Missing']);
+  });
+});
+
+describe('Xtream Error Handling & Expiration', () => {
+  it('detects expired subscriptions by status or past timestamp', () => {
+    expect(isSubscriptionExpired({ status: 'Expired', exp_date: '1900000000' })).toBe(true);
+    expect(isSubscriptionExpired({ status: 'Active', exp_date: '1000000000' })).toBe(true);
+    expect(
+      isSubscriptionExpired({
+        status: 'Active',
+        exp_date: String(Math.floor(Date.now() / 1000) + 86400),
+      }),
+    ).toBe(false);
+  });
+
+  it('classifies unauthorized, expired, malformed JSON, and timeout errors', () => {
+    expect(classifyXtreamError(null, { auth: 0 }).code).toBe('UNAUTHORIZED');
+    expect(classifyXtreamError(null, { auth: 1, status: 'Expired' }).code).toBe('EXPIRED');
+    expect(classifyXtreamError({ code: 'INVALID_JSON', message: 'bad json' }).code).toBe(
+      'INVALID_JSON',
+    );
+    expect(classifyXtreamError({ code: 'TIMEOUT', message: 'timed out' }).code).toBe('TIMEOUT');
+  });
+});
+
+describe('M3U Parser & UTF-8 EPG Base64 Decoder', () => {
+  it('parses #EXTINF metadata and stream URLs', () => {
+    const raw = `#EXTM3U
+#EXTINF:-1 tvg-id="ch1" tvg-logo="http://x/logo.png" group-title="Sports",NOVA 1
+http://x/live/1.m3u8
+`;
+    const parsed = parseM3uPlaylist(raw);
+    expect(parsed.categories).toHaveLength(1);
+    expect(parsed.categories[0].category_name).toBe('Sports');
+    expect(parsed.streams[0].name).toBe('NOVA 1');
+    expect(parsed.streams[0].direct_source).toBe('http://x/live/1.m3u8');
+  });
+
+  it('decodes Arabic Base64 UTF-8 strings cleanly', () => {
+    const encoded = Buffer.from('الاستوديو التحليلي المباشر', 'utf8').toString('base64');
+    expect(decodeBase64Utf8(encoded)).toBe('الاستوديو التحليلي المباشر');
+  });
+});
+
+describe('Standalone Native Mode & Smart Direct-First Routing', () => {
+  it('always routes directly with zero fallback on Native Capacitor APK', () => {
+    const httpStream = 'http://provider.tv:8080/live/u/p/1001.m3u8';
+    expect(resolveInitialStreamRoute(httpStream, 'smart', { isNative: true })).toBe('direct');
+    expect(resolveInitialStreamRoute(httpStream, 'proxy', { isNative: true })).toBe('direct');
+    expect(resolveInitialStreamRoute(httpStream, 'direct', { isNative: true })).toBe('direct');
+    expect(shouldFallbackToProxy('direct', 'smart', { isNative: true })).toBe(false);
+    expect(resolveStreamUrl(httpStream, 'direct')).toBe(httpStream);
+  });
+
+  it('uses direct-first for protocol-compatible web streams and falls back to proxy in smart mode', () => {
+    const httpStream = 'http://provider.tv:8080/live/u/p/1001.m3u8';
+    const httpsStream = 'https://provider.tv/live/u/p/1001.m3u8';
+
+    // Protocol compatibility checks
+    expect(isProtocolCompatible(httpStream, 'http:')).toBe(true);
+    expect(isProtocolCompatible(httpStream, 'https:')).toBe(false);
+    expect(isProtocolCompatible(httpsStream, 'https:')).toBe(true);
+
+    // Smart mode: direct-first when compatible, proxy when mixed-content
+    expect(
+      resolveInitialStreamRoute(httpStream, 'smart', { isNative: false, pageProtocol: 'http:' }),
+    ).toBe('direct');
+    expect(
+      resolveInitialStreamRoute(httpStream, 'smart', { isNative: false, pageProtocol: 'https:' }),
+    ).toBe('proxy');
+    expect(
+      resolveInitialStreamRoute(httpsStream, 'smart', { isNative: false, pageProtocol: 'https:' }),
+    ).toBe('direct');
+
+    // Silent fallback only from direct -> proxy in smart web mode
+    expect(shouldFallbackToProxy('direct', 'smart', { isNative: false })).toBe(true);
+    expect(shouldFallbackToProxy('proxy', 'smart', { isNative: false })).toBe(false);
+    expect(shouldFallbackToProxy('direct', 'direct', { isNative: false })).toBe(false);
+
+    // Explicit proxy & direct URL resolution
+    expect(resolveStreamUrl(httpStream, 'proxy')).toBe(
+      `/api/stream?url=${encodeURIComponent(httpStream)}`,
+    );
+    expect(resolveStreamUrl(httpStream, 'direct')).toBe(httpStream);
+  });
+});

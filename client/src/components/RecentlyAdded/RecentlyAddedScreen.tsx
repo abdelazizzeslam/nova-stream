@@ -1,0 +1,140 @@
+import React, { useMemo, useState } from 'react';
+import { Clapperboard, Film, Sparkles, Star } from 'lucide-react';
+import type { SeriesItem, VodStream } from '../../types/iptv';
+import { useAppStore } from '../../store/useAppStore';
+import { getTranslator } from '../../i18n/translations';
+import { sortRecentlyAdded } from '../../utils/xtream';
+import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { MovieDetailModal } from '../VOD/MovieDetailModal';
+import { SeriesDetailModal } from '../Series/SeriesDetailModal';
+
+type CombinedRecentItem =
+  | { kind: 'vod'; ts: number; data: VodStream }
+  | { kind: 'series'; ts: number; data: SeriesItem };
+
+export const RecentlyAddedScreen: React.FC = () => {
+  const lang = useAppStore((s) => s.language);
+  const vodStreams = useAppStore((s) => s.vodStreams);
+  const series = useAppStore((s) => s.series);
+  const t = getTranslator(lang);
+
+  const [filter, setFilter] = useState<'all' | 'vod' | 'series'>('all');
+  const [selectedMovie, setSelectedMovie] = useState<VodStream | null>(null);
+  const [selectedSeries, setSelectedSeries] = useState<SeriesItem | null>(null);
+
+  const items = useMemo(() => {
+    const sortedVods = sortRecentlyAdded(vodStreams).map((m): CombinedRecentItem => ({
+      kind: 'vod',
+      ts: Number(m.added ?? 0) || 0,
+      data: m,
+    }));
+    const sortedSeries = sortRecentlyAdded(series).map((s): CombinedRecentItem => ({
+      kind: 'series',
+      ts: Number(s.last_modified ?? s.added ?? 0) || 0,
+      data: s,
+    }));
+
+    const combined =
+      filter === 'vod'
+        ? sortedVods
+        : filter === 'series'
+          ? sortedSeries
+          : [...sortedVods, ...sortedSeries].sort((a, b) => b.ts - a.ts);
+
+    return combined.slice(0, 120);
+  }, [vodStreams, series, filter]);
+
+  return (
+    <div className="space-y-5">
+      {selectedMovie && (
+        <MovieDetailModal movie={selectedMovie} onClose={() => setSelectedMovie(null)} />
+      )}
+      {selectedSeries && (
+        <SeriesDetailModal item={selectedSeries} onClose={() => setSelectedSeries(null)} />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <Sparkles className="w-6 h-6 text-amber-400" />
+          <h1 className="text-2xl font-extrabold text-white">{t.recentlyAdded}</h1>
+        </div>
+
+        <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-900/90 border border-white/10">
+          {(['all', 'vod', 'series'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              data-focusable="true"
+              onClick={() => setFilter(tab)}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold ${
+                filter === tab ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {tab === 'all' ? t.filterAll : tab === 'vod' ? t.filterMovies : t.filterSeries}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <div className="glass-card rounded-3xl p-12 text-center text-slate-400 text-sm">
+          {t.noResults}
+        </div>
+      ) : (
+        <div
+          data-testid="recently-added-grid"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+        >
+          {items.map((entry) => {
+            const isVod = entry.kind === 'vod';
+            const title = entry.data.name;
+            const poster = isVod ? entry.data.stream_icon : entry.data.cover;
+            const rating = entry.data.rating;
+
+            return (
+              <button
+                key={`${entry.kind}-${isVod ? entry.data.stream_id : entry.data.series_id}`}
+                type="button"
+                data-focusable="true"
+                data-testid="recent-item-card"
+                onClick={() => {
+                  if (isVod) setSelectedMovie(entry.data);
+                  else setSelectedSeries(entry.data);
+                }}
+                className="glass-card rounded-2xl overflow-hidden text-start group flex flex-col"
+              >
+                <div className="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
+                  <ImageWithFallback
+                    src={poster}
+                    alt={title}
+                    kind={isVod ? 'vod' : 'series'}
+                    className="w-full h-full object-cover group-hover:scale-105 transition"
+                  />
+                  <span
+                    className={`absolute top-2 start-2 px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
+                      isVod
+                        ? 'bg-indigo-500/85 text-white'
+                        : 'bg-purple-500/85 text-white'
+                    }`}
+                  >
+                    {isVod ? <Film className="w-3 h-3" /> : <Clapperboard className="w-3 h-3" />}
+                    <span>{isVod ? t.filterMovies : t.filterSeries}</span>
+                  </span>
+                  {rating && (
+                    <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-black/75 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
+                      <Star className="w-3 h-3 fill-amber-400" />
+                      {rating}
+                    </span>
+                  )}
+                </div>
+                <div className="p-3">
+                  <div className="text-xs sm:text-sm font-bold text-white truncate">{title}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

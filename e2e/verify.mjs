@@ -1,0 +1,326 @@
+import { execFileSync, spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+process.env.TEMP = 'd:\\temp';
+process.env.TMP = 'd:\\temp';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const CHROME_PATH = 'D:\\playwright-browsers\\chromium-1255\\chrome-win64\\chrome.exe';
+
+const MOCK_URL = 'http://127.0.0.1:3002';
+const APP_URL = 'http://127.0.0.1:7860';
+
+async function waitForHttp(url, timeoutMs = 20_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+function startProc(cmd, args, cwd, env = {}) {
+  return spawn(cmd, args, {
+    cwd,
+    env: { ...process.env, TEMP: 'd:\\temp', TMP: 'd:\\temp', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+async function run() {
+  const tsxCli = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const mockProc = startProc(
+    process.execPath,
+    [tsxCli, 'mock-xtream.ts'],
+    path.join(ROOT, 'server'),
+    { MOCK_PORT: '3002' },
+  );
+
+  const serverProc = startProc(
+    process.execPath,
+    [path.join(ROOT, 'server', 'dist', 'src', 'index.js')],
+    ROOT,
+    { NODE_ENV: 'production' },
+  );
+
+  let mockLogs = '';
+  let serverLogs = '';
+  mockProc.stdout.on('data', (d) => (mockLogs += d.toString()));
+  mockProc.stderr.on('data', (d) => (mockLogs += d.toString()));
+  serverProc.stdout.on('data', (d) => (serverLogs += d.toString()));
+  serverProc.stderr.on('data', (d) => (serverLogs += d.toString()));
+
+  let browser;
+  try {
+    await waitForHttp(`${MOCK_URL}/player_api.php?username=demo&password=demo123`);
+    await waitForHttp(`${APP_URL}/api/health`);
+
+    // Verify /api/health payload on default Hugging Face Spaces port 7860
+    const healthRes = await fetch(`${APP_URL}/api/health`);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.status, 'ok', '/api/health must return status="ok"');
+    assert.equal(typeof healthJson.uptime, 'number', '/api/health must return numeric uptime');
+    assert.equal(healthJson.mode, 'production', '/api/health must return mode="production"');
+
+    browser = await chromium.launch({
+      executablePath: CHROME_PATH,
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-gpu',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    });
+
+    const context = await browser.newContext({
+      viewport: { width: 1366, height: 820 },
+    });
+    const page = await context.newPage();
+
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err));
+    });
+
+    // 1. Load Onboarding & verify RTL + pure BYOP (empty inputs)
+    await page.goto(APP_URL, { waitUntil: 'networkidle' });
+    const dir = await page.evaluate(() => document.documentElement.dir);
+    assert.equal(dir, 'rtl', 'Default document direction must be RTL');
+    const prefilledServer = await page.getByTestId('input-server-url').inputValue();
+    assert.equal(prefilledServer, '', 'BYOP form must not bundle prefilled credentials');
+
+    // Verify QR pairing session code rendered on screen
+    const pairingCode = await page.getByTestId('pairing-code').textContent();
+    assert.match(pairingCode?.trim() || '', /^\d{6}$/, 'QR pairing 6-digit code must render');
+
+    // 2. Test invalid login -> friendly Arabic error
+    await page.getByTestId('input-server-url').fill(MOCK_URL);
+    await page.getByTestId('input-username').fill('invalid_user');
+    await page.getByTestId('input-password').fill('wrong_pass');
+    await page.getByTestId('btn-xtream-submit').click();
+    const errText = await page.getByTestId('login-error').textContent();
+    assert.ok(errText && errText.includes('غير صحيحة'), `Expected Arabic error, got: ${errText}`);
+
+    // 3. Valid login -> Dashboard with active status & Arabic expiry date
+    await page.getByTestId('input-username').fill('demo');
+    await page.getByTestId('input-password').fill('demo123');
+    await page.getByTestId('btn-xtream-submit').click();
+    await page.getByTestId('subscription-footer').waitFor({ state: 'visible', timeout: 15_000 });
+    const statusBadge = await page.getByTestId('subscription-status-badge').textContent();
+    assert.equal(statusBadge?.trim(), 'نشط', 'Subscription badge should show active in Arabic');
+    const expiryText = await page.getByTestId('subscription-expiry').textContent();
+    assert.ok(expiryText && expiryText.length > 4, 'Expiry date should be formatted');
+
+    // Check no horizontal overflow on Dashboard
+    const dashOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2,
+    );
+    assert.equal(dashOverflow, false, 'Dashboard must not overflow horizontally');
+
+    // 4. Live TV -> render channels -> open player -> verify stream initializes & plays
+    await page.getByTestId('card-live-tv').click();
+    const firstChannel = page.getByTestId('channel-item-1001');
+    await firstChannel.waitFor({ state: 'visible' });
+    await firstChannel.click();
+
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+    const liveRouteBadge = await page.getByTestId('player-route-badge').textContent();
+    assert.ok(liveRouteBadge?.includes('Direct'), `Smart mode should start Direct, got: ${liveRouteBadge}`);
+    const liveVideoStats = await page.evaluate(async () => {
+      const video = document.querySelector('[data-testid="video-player-overlay"] video');
+      if (!video) return { found: false };
+      const deadline = Date.now() + 7000;
+      while (Date.now() < deadline) {
+        if (video.readyState >= 2 || video.currentTime > 0) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return {
+        found: true,
+        readyState: video.readyState,
+        currentTime: video.currentTime,
+        paused: video.paused,
+        error: video.error ? video.error.code : null,
+        canPlayMp4: video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'),
+      };
+    });
+    assert.equal(liveVideoStats.found, true, 'Live player <video> element must mount');
+    assert.equal(liveVideoStats.error, null, `Live video error code: ${liveVideoStats.error}`);
+    assert.ok(
+      liveVideoStats.readyState >= 2 || liveVideoStats.currentTime > 0,
+      `Live stream did not reach playable readyState: ${JSON.stringify(liveVideoStats)}`,
+    );
+
+    await page.getByTestId('btn-player-close').click();
+    await page.getByTestId('btn-nav-back').click();
+
+    // 5. Movies -> Movie Details -> Play MP4 via /api/stream
+    await page.getByTestId('card-movies').click();
+    await page.getByTestId('movie-card-2003').waitFor({ state: 'visible' });
+    await page.getByTestId('movie-card-2003').click();
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-movie-play').click();
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+
+    const vodStats = await page.evaluate(async () => {
+      const video = document.querySelector('[data-testid="video-player-overlay"] video');
+      if (!video) return { found: false };
+      const deadline = Date.now() + 7000;
+      while (Date.now() < deadline) {
+        if (video.readyState >= 2 && video.currentTime > 0.1) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return {
+        found: true,
+        readyState: video.readyState,
+        currentTime: video.currentTime,
+        duration: video.duration,
+        error: video.error ? video.error.code : null,
+      };
+    });
+    assert.equal(vodStats.found, true, 'VOD player <video> element must mount');
+    assert.equal(vodStats.error, null, `VOD video error: ${vodStats.error}`);
+    assert.ok(vodStats.readyState >= 2, `VOD video readyState expected >=2, got ${vodStats.readyState}`);
+
+    await page.getByTestId('btn-player-close').click();
+    await page.getByTestId('btn-nav-back').click();
+
+    // 6. Series -> Details -> Season tabs
+    await page.getByTestId('card-series').click();
+    await page.getByTestId('series-card-3002').waitFor({ state: 'visible' });
+    await page.getByTestId('series-card-3002').click();
+    await page.getByTestId('series-detail-modal').waitFor({ state: 'visible' });
+    await page.getByTestId('season-tab-2').waitFor({ state: 'visible' });
+    await page.getByTestId('season-tab-2').click();
+    await page.getByTestId('episode-btn-1').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-modal-close').click();
+    await page.getByTestId('btn-nav-back').click();
+
+    // 7. Recently Added -> strictly sorted descending by timestamp (`العاصفة الرقمية 2026` first!)
+    await page.getByTestId('quick-recent').click();
+    await page.getByTestId('recently-added-grid').waitFor({ state: 'visible' });
+    const firstRecentTitle = await page.getByTestId('recent-item-card').first().textContent();
+    assert.ok(
+      firstRecentTitle?.includes('العاصفة الرقمية 2026'),
+      `Newest item should appear first, got: ${firstRecentTitle}`,
+    );
+    await page.getByTestId('btn-nav-back').click();
+
+    // 8. Global Search -> Arabic normalization (`احمد` matches `أحمد`)
+    await page.getByTestId('btn-global-search').click();
+    await page.getByTestId('global-search-input').fill('احمد');
+    await page.waitForTimeout(300);
+    const searchText = await page.getByTestId('global-search-modal').textContent();
+    assert.ok(searchText?.includes('قناة أحمد الرياضية 1'), 'Search must match Arabic Alef variants');
+    assert.ok(searchText?.includes('مغامرة أحمد الكبرى'), 'Search must match Movies as well');
+    assert.ok(searchText?.includes('يوميات أحمد'), 'Search must match Series as well');
+    await page.getByTestId('btn-search-close').click();
+
+    // 9. Multi-Screen -> 2 players -> 4 players -> audio focus switch
+    await page.getByTestId('quick-multiscreen').click();
+    await page.getByTestId('multiscreen-slot-0').waitFor({ state: 'visible' });
+    let videoCount = await page.locator('video').count();
+    assert.equal(videoCount, 2, 'Multi-Screen 2x1 must mount 2 video players');
+
+    await page.getByTestId('btn-layout-4').click();
+    videoCount = await page.locator('video').count();
+    assert.equal(videoCount, 4, 'Multi-Screen 2x2 must mount 4 video players');
+
+    await page.getByTestId('multiscreen-audio-2').click();
+    const mutedStates = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('video')).map((v) => v.muted),
+    );
+    assert.deepEqual(
+      mutedStates,
+      [true, true, false, true],
+      `Audio focus should unmute only slot 2, got ${JSON.stringify(mutedStates)}`,
+    );
+    await page.getByTestId('btn-nav-back').click();
+
+    // 10. Keyboard / D-Pad spatial navigation (ArrowLeft, ArrowRight, ArrowDown, Enter, Escape)
+    await page.getByTestId('card-movies').focus();
+    const focusedBefore = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+    await page.keyboard.press('ArrowLeft');
+    const focusedAfterLeft = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+    await page.keyboard.press('ArrowRight');
+    const focusedAfterRight = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+    await page.keyboard.press('ArrowDown');
+    const focusedAfterDown = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+    assert.notEqual(focusedBefore, focusedAfterLeft, 'D-Pad ArrowLeft must move focus');
+    assert.notEqual(focusedAfterLeft, focusedAfterRight, 'D-Pad ArrowRight must move focus');
+    assert.notEqual(focusedAfterRight, focusedAfterDown, 'D-Pad ArrowDown must move focus');
+
+    // Test Enter & Escape on D-Pad
+    await page.getByTestId('card-movies').focus();
+    await page.keyboard.press('Enter');
+    await page.getByTestId('movie-card-2003').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('card-movies').waitFor({ state: 'visible' });
+
+    // 11. Settings -> Playback Mode switch (Smart -> Proxy) & Language toggle AR <-> EN
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('btn-mode-proxy').click();
+    await page.getByTestId('btn-lang-en').click();
+    const dirEn = await page.evaluate(() => document.documentElement.dir);
+    assert.equal(dirEn, 'ltr', 'Switching to English must set dir="ltr"');
+    await page.getByTestId('btn-lang-ar').click();
+    const dirAr = await page.evaluate(() => document.documentElement.dir);
+    assert.equal(dirAr, 'rtl', 'Switching back to Arabic must set dir="rtl"');
+    await page.getByTestId('btn-nav-back').click();
+
+    // Verify Proxy route badge when user explicitly chooses Proxy mode
+    await page.getByTestId('card-live-tv').click();
+    await page.getByTestId('channel-item-1001').waitFor({ state: 'visible' });
+    await page.getByTestId('channel-item-1001').click();
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+    const proxyBadgeText = await page.getByTestId('player-route-badge').textContent();
+    assert.ok(proxyBadgeText?.includes('Proxy'), `Proxy mode should show Proxy badge, got: ${proxyBadgeText}`);
+    await page.getByTestId('btn-player-close').click();
+    await page.getByTestId('btn-nav-back').click();
+
+    // 12. Check Mobile QR submit page route loads cleanly
+    await page.goto(`${APP_URL}/#/pair/${pairingCode?.trim()}`, { waitUntil: 'networkidle' });
+    const pairBody = await page.textContent('body');
+    assert.ok(pairBody?.includes(pairingCode?.trim() || ''), 'Pair submit page must render pairing code');
+
+    assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
+    assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
+
+    console.log('E2E VERIFICATION PASSED: All 12 checks succeeded with 0 console/page errors.');
+  } catch (err) {
+    console.error('E2E VERIFICATION FAILED:', err);
+    console.error('--- Mock Xtream Logs ---\n', mockLogs);
+    console.error('--- Proxy Server Logs ---\n', serverLogs);
+    process.exitCode = 1;
+  } finally {
+    await browser?.close().catch(() => {});
+    for (const proc of [mockProc, serverProc]) {
+      if (!proc?.pid) continue;
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' });
+        } else {
+          process.kill(proc.pid, 'SIGTERM');
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+await run();

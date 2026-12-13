@@ -1,0 +1,155 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import type http from 'node:http';
+import { rewriteHlsManifest, sanitizeUpstreamUrl } from '../utils/hlsRewriter.js';
+import { createProxyApp } from '../app.js';
+import { createMockXtreamApp } from '../../mock-xtream.js';
+
+describe('HLS Rewriter & Upstream Sanitizer', () => {
+  it('rewrites relative segments, variant playlists, and URI attributes', () => {
+    const manifest = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"
+#EXTINF:4.0,
+seg0.ts
+#EXTINF:4.0,
+https://cdn.example.com/live/seg1.ts
+`;
+    const rewritten = rewriteHlsManifest(manifest, 'http://origin.tv:8080/live/stream.m3u8');
+    expect(rewritten).toContain(
+      'URI="/api/stream?url=http%3A%2F%2Forigin.tv%3A8080%2Flive%2Fkeys%2Fenc.key"',
+    );
+    expect(rewritten).toContain(
+      '/api/stream?url=http%3A%2F%2Forigin.tv%3A8080%2Flive%2Fseg0.ts',
+    );
+    expect(rewritten).toContain(
+      '/api/stream?url=https%3A%2F%2Fcdn.example.com%2Flive%2Fseg1.ts',
+    );
+  });
+
+  it('sanitizes upstream HTTP/HTTPS URLs', () => {
+    expect(sanitizeUpstreamUrl('  example.com:8000/  ')).toBe('http://example.com:8000');
+    expect(() => sanitizeUpstreamUrl('javascript:alert(1)')).toThrow();
+  });
+});
+
+describe('Proxy Server Integration against Mock Xtream Server', () => {
+  let mockServer: http.Server;
+  let proxyServer: http.Server;
+  let mockUrl = '';
+  let proxyUrl = '';
+
+  beforeAll(async () => {
+    mockServer = await new Promise<http.Server>((resolve) => {
+      const s = createMockXtreamApp().listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const mockPort = (mockServer.address() as AddressInfo).port;
+    mockUrl = `http://127.0.0.1:${mockPort}`;
+
+    proxyServer = await new Promise<http.Server>((resolve) => {
+      const s = createProxyApp().listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const proxyPort = (proxyServer.address() as AddressInfo).port;
+    proxyUrl = `http://127.0.0.1:${proxyPort}`;
+  });
+
+  afterAll(async () => {
+    await Promise.all([
+      new Promise<void>((r) => proxyServer?.close(() => r())),
+      new Promise<void>((r) => mockServer?.close(() => r())),
+    ]);
+  });
+
+  it('exposes /api/health with status, uptime, and mode', async () => {
+    const healthRes = await fetch(`${proxyUrl}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const data = (await healthRes.json()) as { ok: boolean; status: string; uptime: number; mode: string };
+    expect(data.ok).toBe(true);
+    expect(data.status).toBe('ok');
+    expect(typeof data.uptime).toBe('number');
+    expect(typeof data.mode).toBe('string');
+  });
+
+  it('authenticates active account and detects expired, invalid, and malformed JSON responses', async () => {
+    const okRes = await fetch(`${proxyUrl}/api/xtream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl: mockUrl, username: 'demo', password: 'demo123' }),
+    });
+    expect(okRes.status).toBe(200);
+    const okData = (await okRes.json()) as { user_info: { auth: number; status: string } };
+    expect(okData.user_info.auth).toBe(1);
+    expect(okData.user_info.status).toBe('Active');
+
+    const badRes = await fetch(`${proxyUrl}/api/xtream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl: mockUrl, username: 'wrong', password: 'wrong' }),
+    });
+    const badData = (await badRes.json()) as { user_info: { auth: number } };
+    expect(badData.user_info.auth).toBe(0);
+
+    const brokenRes = await fetch(`${proxyUrl}/api/xtream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl: mockUrl, username: 'broken', password: 'broken' }),
+    });
+    expect(brokenRes.status).toBe(502);
+    const brokenData = (await brokenRes.json()) as { code: string };
+    expect(brokenData.code).toBe('INVALID_JSON');
+  });
+
+  it('rewrites HLS manifests and forwards byte Range requests on /api/stream', async () => {
+    const hlsRes = await fetch(
+      `${proxyUrl}/api/stream?url=${encodeURIComponent(`${mockUrl}/live/demo/demo123/1001.m3u8`)}`,
+    );
+    expect(hlsRes.status).toBe(200);
+    const hlsBody = await hlsRes.text();
+    expect(hlsBody).toContain('/api/stream?url=');
+    expect(hlsBody).toContain('seg0.ts');
+
+    const mp4Res = await fetch(
+      `${proxyUrl}/api/stream?url=${encodeURIComponent(`${mockUrl}/movie/demo/demo123/2003.mp4`)}`,
+      { headers: { Range: 'bytes=0-1023' } },
+    );
+    expect(mp4Res.status).toBe(206);
+    expect(mp4Res.headers.get('content-range')).toMatch(/^bytes 0-1023\/\d+/);
+    const buf = await mp4Res.arrayBuffer();
+    expect(buf.byteLength).toBe(1024);
+  });
+
+  it('completes QR pairing lifecycle (create -> status -> submit -> status -> ack)', async () => {
+    const created = (await (
+      await fetch(`${proxyUrl}/api/pair/create`, { method: 'POST' })
+    ).json()) as { code: string };
+    expect(created.code).toMatch(/^\d{6}$/);
+
+    const pending = (await (
+      await fetch(`${proxyUrl}/api/pair/${created.code}/status`)
+    ).json()) as { status: string };
+    expect(pending.status).toBe('pending');
+
+    const submitRes = await fetch(`${proxyUrl}/api/pair/${created.code}/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'xtream',
+        name: 'TV',
+        serverUrl: mockUrl,
+        username: 'demo',
+        password: 'demo123',
+      }),
+    });
+    expect(submitRes.status).toBe(200);
+
+    const completed = (await (
+      await fetch(`${proxyUrl}/api/pair/${created.code}/status`)
+    ).json()) as { status: string; payload?: { username: string } };
+    expect(completed.status).toBe('completed');
+    expect(completed.payload?.username).toBe('demo');
+
+    await fetch(`${proxyUrl}/api/pair/${created.code}/ack`, { method: 'POST' });
+    const afterAck = await fetch(`${proxyUrl}/api/pair/${created.code}/status`);
+    expect(afterAck.status).toBe(404);
+  });
+});

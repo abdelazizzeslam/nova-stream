@@ -1,0 +1,10 @@
+services:
+  nova-stream:
+    build: .
+    container_name: nova-stream
+    ports:
+      - "7860:7860"
+    environment:
+      - PORT=7860
+      - NODE_ENV=production
+    restart: unless-stopped
