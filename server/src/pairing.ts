@@ -85,11 +85,15 @@ function cleanText(value: unknown): string {
 }
 
 function normalizeServerBase(raw: string): string | null {
-  const cleaned = cleanText(raw)
+  let cleaned = cleanText(raw)
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/^(https?)\/\//i, '$1://')
-    .replace(/^(https?):\/([^/])/i, '$1://$2');
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  for (let i = 0; i < 2; i++) {
+    cleaned = cleaned
+      .replace(/^(https?)\s*:\s*\/\s*\/?\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(https?)\s*\/\s*\/\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(?:https?:\/\/)+(?=(?:https?:\/\/))/i, '');
+  }
   if (!cleaned) return null;
   const hasExplicitScheme =
     /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(cleaned) ||

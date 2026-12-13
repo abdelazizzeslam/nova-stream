@@ -3,8 +3,20 @@
  * so every sub-playlist, media segment, and key URI routes through the proxy.
  */
 
+const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
 export function sanitizeUpstreamUrl(raw: string): string {
-  const trimmed = (raw ?? '').trim();
+  let trimmed = (raw ?? '')
+    .replace(INVISIBLE_CHARS_RE, '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .trim();
+  for (let i = 0; i < 2; i++) {
+    trimmed = trimmed
+      .replace(/^(https?)\s*:\s*\/\s*\/?\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(https?)\s*\/\s*\/\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(?:https?:\/\/)+(?=(?:https?:\/\/))/i, '');
+  }
   if (!trimmed) {
     throw new Error('Upstream URL is required');
   }

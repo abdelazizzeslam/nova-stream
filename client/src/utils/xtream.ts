@@ -20,9 +20,13 @@ export function normalizeDigits(value: string): string {
 }
 
 function parseHttpUrl(raw: string): URL {
-  const cleaned = normalizeDigits(cleanCredential(raw))
-    .replace(/^(https?)\/\//i, '$1://')
-    .replace(/^(https?):\/([^/])/i, '$1://$2');
+  let cleaned = normalizeDigits(cleanCredential(raw));
+  for (let i = 0; i < 2; i++) {
+    cleaned = cleaned
+      .replace(/^(https?)\s*:\s*\/\s*\/?\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(https?)\s*\/\s*\/\s*/i, (_, p: string) => `${p.toLowerCase()}://`)
+      .replace(/^(?:https?:\/\/)+(?=(?:https?:\/\/))/i, '');
+  }
   if (!cleaned) {
     throw new Error('Server URL is required');
   }

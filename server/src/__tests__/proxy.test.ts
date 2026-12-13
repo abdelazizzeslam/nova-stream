@@ -27,8 +27,13 @@ https://cdn.example.com/live/seg1.ts
     );
   });
 
-  it('sanitizes upstream HTTP/HTTPS URLs', () => {
+  it('sanitizes upstream HTTP/HTTPS URLs including casing and spacing variants', () => {
     expect(sanitizeUpstreamUrl('  example.com:8000/  ')).toBe('http://example.com:8000');
+    expect(sanitizeUpstreamUrl('w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeUpstreamUrl('Http://w4k.live/')).toBe('http://w4k.live');
+    expect(sanitizeUpstreamUrl('HTTP://w4k.live/')).toBe('http://w4k.live');
+    expect(sanitizeUpstreamUrl('http: //w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeUpstreamUrl('https://w4k.live')).toBe('https://w4k.live');
     expect(() => sanitizeUpstreamUrl('javascript:alert(1)')).toThrow();
   });
 });

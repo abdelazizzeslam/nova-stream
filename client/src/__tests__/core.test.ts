@@ -33,6 +33,17 @@ describe('Xtream URL Sanitizer', () => {
     expect(cleanCredential('\u200F  demoUser \u200B')).toBe('demoUser');
   });
 
+  it('normalizes w4k.live variants across casing, spacing, and duplicate schemes', () => {
+    expect(sanitizeServerUrl('w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('http://w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('Http://w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('HTTP://w4k.live/')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('http: //w4k.live')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('http://http://w4k.live/')).toBe('http://w4k.live');
+    expect(sanitizeServerUrl('https://w4k.live')).toBe('https://w4k.live');
+    expect(sanitizeServerUrl('https://w4k.live:8443/')).toBe('https://w4k.live:8443');
+  });
+
   it('throws on empty or invalid URLs', () => {
     expect(() => sanitizeServerUrl('')).toThrow();
     expect(() => sanitizeServerUrl('ftp://bad.host')).toThrow();

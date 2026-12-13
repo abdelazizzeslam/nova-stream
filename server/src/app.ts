@@ -23,6 +23,15 @@ export interface ProxyAppOptions {
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const LARGE_CATALOG_TIMEOUT_MS = 60_000;
+const LARGE_CATALOG_ACTIONS = new Set([
+  'get_live_streams',
+  'get_vod_streams',
+  'get_series',
+  'get_live_categories',
+  'get_vod_categories',
+  'get_series_categories',
+]);
 const UPSTREAM_HEADERS: Record<string, string> = {
   'User-Agent': DEFAULT_USER_AGENT,
   Accept: '*/*',
@@ -141,14 +150,42 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       }
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const timeoutMs = LARGE_CATALOG_ACTIONS.has(action)
+      ? LARGE_CATALOG_TIMEOUT_MS
+      : UPSTREAM_TIMEOUT_MS;
     const safeTarget = redactUrl(target.toString());
+
+    const fetchUpstreamOnce = async (urlStr: string): Promise<globalThis.Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(urlStr, {
+          headers: UPSTREAM_HEADERS,
+          signal: controller.signal,
+          redirect: 'follow',
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
     try {
-      const upstream = await fetch(target.toString(), {
-        headers: UPSTREAM_HEADERS,
-        signal: controller.signal,
-      });
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetchUpstreamOnce(target.toString());
+      } catch (firstErr) {
+        const firstInfo = classifyFetchError(firstErr);
+        if (firstInfo.code !== 'TIMEOUT' && !target.port) {
+          const altTarget = new URL(target.toString());
+          altTarget.protocol = target.protocol === 'http:' ? 'https:' : 'http:';
+          console.error(
+            `[Proxy /api/xtream] Primary protocol failed (${firstInfo.detail}) for ${safeTarget}; retrying ${redactUrl(altTarget.toString())}`,
+          );
+          upstream = await fetchUpstreamOnce(altTarget.toString());
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (upstream.status === 401 || upstream.status === 403) {
         console.error(`[Proxy /api/xtream] HTTP ${upstream.status} from ${safeTarget}`);
@@ -195,8 +232,6 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       const info = classifyFetchError(err);
       console.error(`[Proxy /api/xtream] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
       res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
-    } finally {
-      clearTimeout(timer);
     }
   };
 

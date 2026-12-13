@@ -61,6 +61,8 @@ interface PersistedState {
   multiScreenSlots: MultiScreenSlot[];
 }
 
+export type SyncStage = 'live' | 'vod' | 'series' | 'm3u' | null;
+
 interface RuntimeState {
   activeScreen: ScreenId;
   screenHistory: ScreenId[];
@@ -73,6 +75,7 @@ interface RuntimeState {
   epgByStreamId: Record<number, ShortEpgItem[]>;
   lastSyncedAt: number | null;
   isSyncing: boolean;
+  syncStage: SyncStage;
   syncError: AppError | null;
   playerRequest: PlayerMediaRequest | null;
   searchOpen: boolean;
@@ -134,6 +137,8 @@ export type AppStore = PersistedState & RuntimeState & StoreActions;
 
 const emptyFavorites = (): ProfileFavorites => ({ live: [], vod: [], series: [] });
 
+let activeSyncToken = 0;
+
 function applyDocumentDirection(lang: Language) {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = lang;
@@ -177,6 +182,7 @@ export const useAppStore = create<AppStore>()(
       epgByStreamId: {},
       lastSyncedAt: null,
       isSyncing: false,
+      syncStage: null,
       syncError: null,
       playerRequest: null,
       searchOpen: false,
@@ -278,9 +284,21 @@ export const useAppStore = create<AppStore>()(
             activeProfileId: id,
             activeScreen: 'dashboard',
             screenHistory: [],
+            isSyncing: false,
+            syncError: null,
+            liveCategories: existing ? state.liveCategories : [],
+            liveStreams: existing ? state.liveStreams : [],
+            vodCategories: existing ? state.vodCategories : [],
+            vodStreams: existing ? state.vodStreams : [],
+            seriesCategories: existing ? state.seriesCategories : [],
+            series: existing ? state.series : [],
           }));
 
-          await get().syncActiveProfile(true);
+          // Hydrate any cached items immediately, then sync Live -> VOD -> Series in background
+          if (existing) {
+            void get().hydrateActiveProfile();
+          }
+          void get().syncActiveProfile(true);
           return { ok: true };
         } catch (err) {
           const classified = classifyXtreamError(err);
@@ -416,10 +434,12 @@ export const useAppStore = create<AppStore>()(
           return;
         }
 
-        set({ isSyncing: true, syncError: null });
+        const syncToken = ++activeSyncToken;
+        set({ isSyncing: true, syncStage: profile.type === 'm3u' ? 'm3u' : 'live', syncError: null });
         try {
           if (profile.type === 'm3u' && profile.m3uUrl) {
             const rawM3u = await fetchM3uPlaylist(profile.m3uUrl, customProxyBase);
+            if (syncToken !== activeSyncToken) return;
             const parsed = parseM3uPlaylist(rawM3u);
             const now = Date.now();
             await saveCatalogCache({
@@ -432,11 +452,13 @@ export const useAppStore = create<AppStore>()(
               seriesCategories: [],
               series: [],
             });
+            if (syncToken !== activeSyncToken) return;
             set((state) => ({
               liveCategories: parsed.categories,
               liveStreams: parsed.streams,
               lastSyncedAt: now,
               isSyncing: false,
+              syncStage: null,
               profiles: state.profiles.map((p) =>
                 p.id === profile.id ? { ...p, lastSyncedAt: now } : p,
               ),
@@ -445,26 +467,42 @@ export const useAppStore = create<AppStore>()(
           }
 
           if (!profile.serverUrl || !profile.username || !profile.password) {
-            set({ isSyncing: false });
+            set({ isSyncing: false, syncStage: null });
             return;
           }
 
-          const [auth, liveCats, liveChans, vodCats, vodItems, seriesCats, seriesItems] =
-            await Promise.all([
-              authenticateXtream(profile.serverUrl, profile.username, profile.password, customProxyBase),
-              fetchLiveCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-              fetchLiveStreams(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-              fetchVodCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-              fetchVodStreams(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-              fetchSeriesCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-              fetchSeries(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
-            ]);
-
-          const now = Date.now();
+          // Stage 1: Live TV
+          set({ syncStage: 'live' });
+          const [liveCats, liveChans] = await Promise.all([
+            fetchLiveCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+            fetchLiveStreams(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+          ]);
+          if (syncToken !== activeSyncToken) return;
           const safeLiveCats = Array.isArray(liveCats) ? liveCats : [];
           const safeLive = Array.isArray(liveChans) ? liveChans : [];
+          set({ liveCategories: safeLiveCats, liveStreams: safeLive });
+
+          // Stage 2: VOD Movies
+          set({ syncStage: 'vod' });
+          const [vodCats, vodItems] = await Promise.all([
+            fetchVodCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+            fetchVodStreams(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+          ]);
+          if (syncToken !== activeSyncToken) return;
           const safeVodCats = Array.isArray(vodCats) ? vodCats : [];
           const safeVod = sortRecentlyAdded(Array.isArray(vodItems) ? vodItems : []);
+          set({ vodCategories: safeVodCats, vodStreams: safeVod });
+
+          // Stage 3: Series + silent auth refresh
+          set({ syncStage: 'series' });
+          const [seriesCats, seriesItems, auth] = await Promise.all([
+            fetchSeriesCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+            fetchSeries(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+            authenticateXtream(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => null),
+          ]);
+          if (syncToken !== activeSyncToken) return;
+
+          const now = Date.now();
           const safeSeriesCats = Array.isArray(seriesCats) ? seriesCats : [];
           const safeSeries = sortRecentlyAdded(Array.isArray(seriesItems) ? seriesItems : []);
 
@@ -478,16 +516,14 @@ export const useAppStore = create<AppStore>()(
             seriesCategories: safeSeriesCats,
             series: safeSeries,
           });
+          if (syncToken !== activeSyncToken) return;
 
           set((state) => ({
-            liveCategories: safeLiveCats,
-            liveStreams: safeLive,
-            vodCategories: safeVodCats,
-            vodStreams: safeVod,
             seriesCategories: safeSeriesCats,
             series: safeSeries,
             lastSyncedAt: now,
             isSyncing: false,
+            syncStage: null,
             syncError: null,
             profiles: state.profiles.map((p) =>
               p.id === profile.id
@@ -501,7 +537,8 @@ export const useAppStore = create<AppStore>()(
             ),
           }));
         } catch (err) {
-          set({ isSyncing: false, syncError: classifyXtreamError(err) });
+          if (syncToken !== activeSyncToken) return;
+          set({ isSyncing: false, syncStage: null, syncError: classifyXtreamError(err) });
         }
       },
 

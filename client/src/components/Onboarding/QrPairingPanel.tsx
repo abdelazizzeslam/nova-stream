@@ -87,32 +87,50 @@ export const QrPairingPanel: React.FC = () => {
         if (res.status === 'completed' && res.payload) {
           handledCodeRef.current = code;
           setStatus('connecting');
-          await ackPairingSession(code, pairingBase);
+          setPairError('');
 
-          if (res.payload.type === 'xtream') {
-            const loginRes = await loginXtreamProfile({
-              name: res.payload.name,
-              serverUrl: res.payload.serverUrl,
-              username: res.payload.username,
-              password: res.payload.password,
-            });
+          let timeoutId: number | undefined;
+          const timeoutPromise = new Promise<never>((_resolve, reject) => {
+            timeoutId = window.setTimeout(() => reject(new Error('QR_LOGIN_TIMEOUT')), 30_000);
+          });
+
+          try {
+            await ackPairingSession(code, pairingBase);
+            const payload = res.payload;
+            const loginPromise =
+              payload.type === 'xtream'
+                ? loginXtreamProfile({
+                    name: payload.name,
+                    serverUrl: payload.serverUrl,
+                    username: payload.username,
+                    password: payload.password,
+                  })
+                : loginM3uProfile({
+                    name: payload.name,
+                    m3uUrl: payload.m3uUrl,
+                  });
+
+            const loginRes = await Promise.race([loginPromise, timeoutPromise]);
             if (!cancelled && !loginRes.ok) {
               const msg = t.errors[loginRes.error.code] || loginRes.error.message;
               setPairError(msg);
               setStatus('error');
+              handledCodeRef.current = '';
               addToast(msg, 'error');
             }
-          } else {
-            const loginRes = await loginM3uProfile({
-              name: res.payload.name,
-              m3uUrl: res.payload.m3uUrl,
-            });
-            if (!cancelled && !loginRes.ok) {
-              const msg = t.errors[loginRes.error.code] || loginRes.error.message;
+          } catch (loginErr) {
+            if (!cancelled) {
+              const isTimeout =
+                loginErr instanceof Error && loginErr.message === 'QR_LOGIN_TIMEOUT';
+              const msg = isTimeout ? t.qrTimeoutError : t.errors.UNREACHABLE;
               setPairError(msg);
               setStatus('error');
+              handledCodeRef.current = '';
               addToast(msg, 'error');
             }
+          } finally {
+            if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+            inFlightRef.current = false;
           }
         }
       } catch {

@@ -16,6 +16,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const activeScreen = useAppStore((s) => s.activeScreen);
   const lastSyncedAt = useAppStore((s) => s.lastSyncedAt);
   const isSyncing = useAppStore((s) => s.isSyncing);
+  const syncStage = useAppStore((s) => s.syncStage);
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
   const navigate = useAppStore((s) => s.navigate);
   const goBack = useAppStore((s) => s.goBack);
@@ -46,6 +47,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         minute: '2-digit',
       }).format(new Date(lastSyncedAt))
     : t.neverSynced;
+
+  const syncStageText =
+    syncStage === 'live'
+      ? t.syncStageLive
+      : syncStage === 'vod'
+        ? t.syncStageVod
+        : syncStage === 'series'
+          ? t.syncStageSeries
+          : syncStage === 'm3u'
+            ? t.syncStageM3u
+            : t.syncing;
 
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
@@ -146,6 +158,36 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </div>
       </header>
+
+      {/* Non-blocking Sequential Background Sync Progress Bar */}
+      {isSyncing && (
+        <div
+          data-testid="sync-progress-banner"
+          className="bg-cyan-500/10 border-b border-cyan-500/20 px-4 sm:px-8 py-2"
+        >
+          <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3 text-xs text-cyan-200 font-semibold">
+            <div className="flex items-center gap-2">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+              <span>{syncStageText}</span>
+            </div>
+            <div className="w-28 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-all duration-300"
+                style={{
+                  width:
+                    syncStage === 'live'
+                      ? '33%'
+                      : syncStage === 'vod'
+                        ? '66%'
+                        : syncStage === 'series'
+                          ? '92%'
+                          : '50%',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-8 py-6">
         {children}
