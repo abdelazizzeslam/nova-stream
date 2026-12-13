@@ -271,6 +271,110 @@ async function run() {
     await page.keyboard.press('Escape');
     await page.getByTestId('card-movies').waitFor({ state: 'visible' });
 
+    // 10b. Structured TV Remote Category & Content D-Pad Navigation + Legacy WebOS keyCode
+    await page.getByTestId('card-live-tv').click();
+    await page.getByTestId('live-cat-0').waitFor({ state: 'visible' });
+    await page.getByTestId('channel-item-1001').waitFor({ state: 'visible' });
+    await page.waitForTimeout(100);
+
+    const getNavState = () =>
+      page.evaluate(() => ({
+        group: document.activeElement?.getAttribute('data-nav-group'),
+        index: document.activeElement?.getAttribute('data-nav-index'),
+        active: document.activeElement?.getAttribute('data-nav-active'),
+        testId: document.activeElement?.getAttribute('data-testid'),
+      }));
+
+    // Auto-focus lands in categories on screen open, and recovers if focus is lost
+    let navState = await getNavState();
+    assert.equal(navState.group, 'categories', `Expected initial focus in categories, got ${JSON.stringify(navState)}`);
+
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press('ArrowDown');
+    navState = await getNavState();
+    assert.equal(navState.group, 'categories', 'First Arrow press from lost focus must restore category focus');
+
+    // Linear category stepping 0 -> 1 -> 2 -> 3 -> 2
+    await page.getByTestId('live-cat-0').focus();
+    await page.keyboard.press('ArrowDown');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['categories', '1'], 'ArrowDown from cat 0 must focus cat 1');
+
+    await page.keyboard.press('ArrowDown');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['categories', '2'], 'ArrowDown from cat 1 must focus cat 2');
+
+    await page.keyboard.press('ArrowDown');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['categories', '3'], 'ArrowDown from cat 2 must focus cat 3');
+
+    await page.keyboard.press('ArrowUp');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['categories', '2'], 'ArrowUp from cat 3 must focus cat 2');
+
+    // Legacy LG WebOS keyCode=40 dispatch must preventDefault and move 2 -> 3
+    const legacyPrevented = await page.evaluate(() => {
+      const evt = new KeyboardEvent('keydown', {
+        key: '',
+        keyCode: 40,
+        which: 40,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(evt);
+      return evt.defaultPrevented;
+    });
+    assert.equal(legacyPrevented, true, 'Legacy TV keyCode 40 must call preventDefault()');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['categories', '3'], 'Legacy keyCode 40 must move cat 2 -> 3');
+
+    // Enter selects category 0, ArrowLeft (RTL) jumps to first channel, ArrowDown steps channel, ArrowRight returns to active category
+    await page.getByTestId('live-cat-0').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowLeft');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['content', '0'], 'RTL ArrowLeft from categories must jump to content[0]');
+
+    await page.keyboard.press('ArrowDown');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['content', '1'], 'ArrowDown in Live channels must move to content[1]');
+
+    await page.keyboard.press('ArrowRight');
+    navState = await getNavState();
+    assert.equal(navState.group, 'categories', 'RTL ArrowRight from channels must return to categories');
+    assert.equal(navState.active, 'true', 'Returning from channels must focus the active category');
+
+    await page.keyboard.press('Escape');
+    await page.getByTestId('card-movies').waitFor({ state: 'visible' });
+
+    // Movies Grid RTL navigation: categories <-> grid columns
+    await page.getByTestId('card-movies').click();
+    await page.getByTestId('movies-cat-0').waitFor({ state: 'visible' });
+    await page.getByTestId('movie-card-2003').waitFor({ state: 'visible' });
+    await page.getByTestId('movies-cat-0').focus();
+
+    await page.keyboard.press('ArrowLeft');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['content', '0'], 'RTL ArrowLeft from Movies category must jump to movie[0]');
+
+    await page.keyboard.press('ArrowLeft');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['content', '1'], 'RTL ArrowLeft in Movies grid must move to movie[1]');
+
+    await page.keyboard.press('ArrowRight');
+    navState = await getNavState();
+    assert.deepEqual([navState.group, navState.index], ['content', '0'], 'RTL ArrowRight in Movies grid must move back to movie[0]');
+
+    await page.keyboard.press('ArrowRight');
+    navState = await getNavState();
+    assert.equal(navState.group, 'categories', 'RTL ArrowRight from rightmost Movies column must jump back to active category');
+    assert.equal(navState.active, 'true', 'Must jump back to active Movies category');
+
+    await page.keyboard.press('Escape');
+    await page.getByTestId('card-movies').waitFor({ state: 'visible' });
+
     // 11. Settings -> Playback Mode switch (Smart -> Proxy) & Language toggle AR <-> EN
     await page.getByTestId('btn-settings').click();
     await page.getByTestId('btn-mode-proxy').click();

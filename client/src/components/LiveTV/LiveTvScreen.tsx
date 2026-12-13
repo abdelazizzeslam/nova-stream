@@ -208,10 +208,15 @@ export const LiveTvScreen: React.FC = () => {
           />
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-2 pe-1">
+        <div className="flex-1 overflow-y-auto space-y-2 px-1.5 py-1">
           <button
             type="button"
+            tabIndex={0}
             data-focusable="true"
+            data-nav-group="categories"
+            data-nav-index={0}
+            data-nav-active={selectedCat === '__all__' ? 'true' : undefined}
+            data-testid="live-cat-0"
             onClick={() => selectCategory('__all__')}
             className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__all__'
@@ -236,7 +241,12 @@ export const LiveTvScreen: React.FC = () => {
 
           <button
             type="button"
+            tabIndex={0}
             data-focusable="true"
+            data-nav-group="categories"
+            data-nav-index={1}
+            data-nav-active={selectedCat === '__fav__' ? 'true' : undefined}
+            data-testid="live-cat-1"
             onClick={() => selectCategory('__fav__')}
             className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__fav__'
@@ -265,7 +275,12 @@ export const LiveTvScreen: React.FC = () => {
 
           <button
             type="button"
+            tabIndex={0}
             data-focusable="true"
+            data-nav-group="categories"
+            data-nav-index={2}
+            data-nav-active={selectedCat === '__history__' ? 'true' : undefined}
+            data-testid="live-cat-2"
             onClick={() => selectCategory('__history__')}
             className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__history__'
@@ -294,15 +309,21 @@ export const LiveTvScreen: React.FC = () => {
 
           <div className="border-t border-[#2A3B5C] my-2" />
 
-          {visibleCategories.map((cat) => {
+          {visibleCategories.map((cat, idx) => {
             const isLocked =
               parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
             const active = selectedCat === cat.category_id;
+            const navIdx = idx + 3;
             return (
               <button
                 key={cat.category_id}
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
+                data-nav-group="categories"
+                data-nav-index={navIdx}
+                data-nav-active={active ? 'true' : undefined}
+                data-testid={`live-cat-${navIdx}`}
                 onClick={() => selectCategory(cat.category_id)}
                 className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
                   active
@@ -374,7 +395,7 @@ export const LiveTvScreen: React.FC = () => {
         </div>
 
         {/* Virtualized Channel List */}
-        <div ref={parentRef} className="flex-1 overflow-y-auto pe-1">
+        <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
           {filteredChannels.length === 0 ? (
             <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
               {t.noResults}
@@ -420,7 +441,12 @@ export const LiveTvScreen: React.FC = () => {
                     <div className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
+                        data-nav-group="content"
+                        data-nav-index={vRow.index}
+                        data-nav-col={0}
+                        data-nav-cols={1}
                         data-testid={`channel-item-${ch.stream_id}`}
                         onClick={() => playChannel(ch)}
                         className="flex-1 flex items-center gap-4 text-start min-w-0 rounded-xl p-1 bg-[#131C31] text-white"

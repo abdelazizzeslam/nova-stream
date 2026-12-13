@@ -89,7 +89,7 @@ export const SeriesScreen: React.FC = () => {
     count: rowCount,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 315,
-    overscan: 3,
+    overscan: 4,
   });
 
   const handleSelectCat = (catId: string) => {
@@ -160,10 +160,15 @@ export const SeriesScreen: React.FC = () => {
       />
 
       {/* Wide 10-Foot TV Categories Sidebar (Desktop & Smart TV >= lg) */}
-      <aside className="hidden lg:block w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 overflow-y-auto space-y-2">
+      <aside className="hidden lg:block w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 px-5 overflow-y-auto space-y-2">
         <button
           type="button"
+          tabIndex={0}
           data-focusable="true"
+          data-nav-group="categories"
+          data-nav-index={0}
+          data-nav-active={selectedCat === '__all__' ? 'true' : undefined}
+          data-testid="series-cat-0"
           onClick={() => handleSelectCat('__all__')}
           className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
             selectedCat === '__all__'
@@ -186,7 +191,12 @@ export const SeriesScreen: React.FC = () => {
 
         <button
           type="button"
+          tabIndex={0}
           data-focusable="true"
+          data-nav-group="categories"
+          data-nav-index={1}
+          data-nav-active={selectedCat === '__fav__' ? 'true' : undefined}
+          data-testid="series-cat-1"
           onClick={() => handleSelectCat('__fav__')}
           className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
             selectedCat === '__fav__'
@@ -209,15 +219,21 @@ export const SeriesScreen: React.FC = () => {
 
         <div className="border-t border-[#2A3B5C] my-2" />
 
-        {seriesCategories.map((cat) => {
+        {seriesCategories.map((cat, idx) => {
           const isLocked =
             parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
           const active = selectedCat === cat.category_id;
+          const navIdx = idx + 2;
           return (
             <button
               key={cat.category_id}
               type="button"
+              tabIndex={0}
               data-focusable="true"
+              data-nav-group="categories"
+              data-nav-index={navIdx}
+              data-nav-active={active ? 'true' : undefined}
+              data-testid={`series-cat-${navIdx}`}
               onClick={() => handleSelectCat(cat.category_id)}
               className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
                 active
@@ -255,7 +271,7 @@ export const SeriesScreen: React.FC = () => {
           />
         </div>
 
-        <div ref={parentRef} className="flex-1 overflow-y-auto pe-1">
+        <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
           {filteredSeries.length === 0 ? (
             <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
               {t.noResults}
@@ -287,11 +303,16 @@ export const SeriesScreen: React.FC = () => {
                       className="grid gap-4"
                       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
                     >
-                      {rowItems.map((item) => (
+                      {rowItems.map((item, colIdx) => (
                         <button
                           key={item.series_id}
                           type="button"
+                          tabIndex={0}
                           data-focusable="true"
+                          data-nav-group="content"
+                          data-nav-index={start + colIdx}
+                          data-nav-col={colIdx}
+                          data-nav-cols={cols}
                           data-testid={`series-card-${item.series_id}`}
                           onClick={() => setActiveSeries(item)}
                           className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#8B5CF6] rounded-2xl overflow-hidden text-start group flex flex-col text-white"

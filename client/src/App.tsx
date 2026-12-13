@@ -53,7 +53,7 @@ export const App: React.FC = () => {
     });
   }, [hydrateActiveProfile, syncActiveProfile]);
 
-  useSpatialNavigation({ enabled: !pairCode, onBack: goBack });
+  useSpatialNavigation({ enabled: !pairCode, onBack: goBack, screenKey: activeScreen });
 
   if (pairCode) {
     return (
