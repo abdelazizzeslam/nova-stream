@@ -20,7 +20,29 @@ export interface ProxyAppOptions {
   port?: number;
 }
 
-const DEFAULT_USER_AGENT = 'NOVA-STREAM/1.0 IPTV-Player';
+const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_HEADERS: Record<string, string> = {
+  'User-Agent': DEFAULT_USER_AGENT,
+  Accept: '*/*',
+};
+
+function redactUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.searchParams.has('password')) {
+      u.searchParams.set('password', '***');
+    }
+    u.pathname = u.pathname.replace(
+      /(\/(?:live|movie|series)\/[^/]+\/)([^/]+)(\/)/i,
+      '$1***$3',
+    );
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
 
 function extractXtreamInputs(req: Request) {
   const src = req.method === 'POST' && req.body && typeof req.body === 'object' ? req.body : req.query;
@@ -33,13 +55,40 @@ function extractXtreamInputs(req: Request) {
   return { serverUrl, username, password, action, params };
 }
 
-function classifyFetchError(err: unknown): { status: number; code: string; message: string } {
+function classifyFetchError(err: unknown): {
+  status: number;
+  code: string;
+  message: string;
+  detail: string;
+} {
   const name = err instanceof Error ? err.name : '';
   const msg = err instanceof Error ? err.message : String(err);
-  if (name === 'AbortError' || name === 'TimeoutError' || /timeout/i.test(msg)) {
-    return { status: 504, code: 'TIMEOUT', message: 'Upstream server timed out' };
+  const cause =
+    err instanceof Error && 'cause' in err && err.cause
+      ? err.cause instanceof Error
+        ? `${(err.cause as Error & { code?: string }).code || err.cause.name}: ${err.cause.message}`
+        : String(err.cause)
+      : '';
+  const detail = cause && cause !== msg ? `${msg} (${cause})` : msg || 'Unknown fetch error';
+
+  if (
+    name === 'AbortError' ||
+    name === 'TimeoutError' ||
+    /timeout|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT/i.test(detail)
+  ) {
+    return {
+      status: 504,
+      code: 'TIMEOUT',
+      message: 'Upstream server timed out after 25s',
+      detail,
+    };
   }
-  return { status: 502, code: 'UNREACHABLE', message: msg || 'Upstream server unreachable' };
+  return {
+    status: 502,
+    code: 'UNREACHABLE',
+    message: detail || 'Upstream server unreachable',
+    detail,
+  };
 }
 
 export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
@@ -93,36 +142,59 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const safeTarget = redactUrl(target.toString());
     try {
       const upstream = await fetch(target.toString(), {
-        headers: { 'User-Agent': DEFAULT_USER_AGENT, Accept: 'application/json' },
+        headers: UPSTREAM_HEADERS,
         signal: controller.signal,
       });
 
       if (upstream.status === 401 || upstream.status === 403) {
-        res.status(401).json({ error: 'Invalid credentials', code: 'UNAUTHORIZED' });
+        console.error(`[Proxy /api/xtream] HTTP ${upstream.status} from ${safeTarget}`);
+        res.status(401).json({
+          error: 'Invalid credentials',
+          code: 'UNAUTHORIZED',
+          upstreamStatus: upstream.status,
+          detail: `Upstream returned HTTP ${upstream.status}`,
+        });
         return;
       }
 
       const rawText = await upstream.text();
       if (!upstream.ok && !rawText) {
+        console.error(`[Proxy /api/xtream] Empty HTTP ${upstream.status} from ${safeTarget}`);
         res.status(upstream.status).json({
           error: `Upstream returned HTTP ${upstream.status}`,
           code: 'UPSTREAM_ERROR',
+          upstreamStatus: upstream.status,
+          detail: `Upstream returned empty body with HTTP ${upstream.status}`,
         });
         return;
       }
 
       try {
         const parsed = JSON.parse(rawText);
+        if (!upstream.ok) {
+          console.error(`[Proxy /api/xtream] HTTP ${upstream.status} JSON from ${safeTarget}`);
+        }
         res.status(upstream.ok ? 200 : upstream.status).json(parsed);
       } catch {
-        res.status(502).json({ error: 'Upstream returned malformed JSON', code: 'INVALID_JSON' });
+        const preview = rawText.slice(0, 160).replace(/\s+/g, ' ');
+        console.error(
+          `[Proxy /api/xtream] Invalid JSON (HTTP ${upstream.status}) from ${safeTarget}: ${preview}`,
+        );
+        res.status(502).json({
+          error: 'Upstream returned malformed JSON',
+          code: 'INVALID_JSON',
+          upstreamStatus: upstream.status,
+          detail: `Non-JSON response (HTTP ${upstream.status}): ${preview || '<empty>'}`,
+        });
       }
     } catch (err) {
       const info = classifyFetchError(err);
-      res.status(info.status).json({ error: info.message, code: info.code });
+      console.error(`[Proxy /api/xtream] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
+      res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
     } finally {
       clearTimeout(timer);
     }
@@ -150,14 +222,21 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     target.searchParams.set('password', password.trim());
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const safeTarget = redactUrl(target.toString());
     try {
       const upstream = await fetch(target.toString(), {
-        headers: { 'User-Agent': DEFAULT_USER_AGENT },
+        headers: UPSTREAM_HEADERS,
         signal: controller.signal,
       });
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `Upstream returned ${upstream.status}`, code: 'UPSTREAM_ERROR' });
+        console.error(`[Proxy /api/epg] HTTP ${upstream.status} from ${safeTarget}`);
+        res.status(upstream.status).json({
+          error: `Upstream returned HTTP ${upstream.status}`,
+          code: 'UPSTREAM_ERROR',
+          upstreamStatus: upstream.status,
+          detail: `Upstream EPG returned HTTP ${upstream.status}`,
+        });
         return;
       }
       const xml = await upstream.text();
@@ -165,7 +244,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       res.send(xml);
     } catch (err) {
       const info = classifyFetchError(err);
-      res.status(info.status).json({ error: info.message, code: info.code });
+      console.error(`[Proxy /api/epg] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
+      res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
     } finally {
       clearTimeout(timer);
     }
@@ -185,14 +265,21 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       return;
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const safeTarget = redactUrl(targetUrl);
     try {
       const upstream = await fetch(targetUrl, {
-        headers: { 'User-Agent': DEFAULT_USER_AGENT },
+        headers: UPSTREAM_HEADERS,
         signal: controller.signal,
       });
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `Upstream returned ${upstream.status}`, code: 'UPSTREAM_ERROR' });
+        console.error(`[Proxy /api/m3u] HTTP ${upstream.status} from ${safeTarget}`);
+        res.status(upstream.status).json({
+          error: `Upstream returned HTTP ${upstream.status}`,
+          code: 'UPSTREAM_ERROR',
+          upstreamStatus: upstream.status,
+          detail: `Upstream M3U returned HTTP ${upstream.status}`,
+        });
         return;
       }
       const text = await upstream.text();
@@ -200,7 +287,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       res.send(text);
     } catch (err) {
       const info = classifyFetchError(err);
-      res.status(info.status).json({ error: info.message, code: info.code });
+      console.error(`[Proxy /api/m3u] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
+      res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
     } finally {
       clearTimeout(timer);
     }
@@ -221,14 +309,19 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     }
 
     const controller = new AbortController();
+    let clientClosed = false;
+    const connectTimer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const safeTarget = redactUrl(targetUrl);
     req.on('close', () => {
+      clearTimeout(connectTimer);
       if (!res.writableEnded) {
+        clientClosed = true;
         controller.abort();
       }
     });
 
     const headers: Record<string, string> = {
-      'User-Agent': DEFAULT_USER_AGENT,
+      ...UPSTREAM_HEADERS,
     };
     if (typeof req.headers.range === 'string') {
       headers.Range = req.headers.range;
@@ -240,9 +333,16 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         signal: controller.signal,
         redirect: 'follow',
       });
+      clearTimeout(connectTimer);
 
       if (!upstream.ok && upstream.status !== 206) {
-        res.status(upstream.status).json({ error: `Stream returned ${upstream.status}`, code: 'STREAM_ERROR' });
+        console.error(`[Proxy /api/stream] HTTP ${upstream.status} from ${safeTarget}`);
+        res.status(upstream.status).json({
+          error: `Stream returned HTTP ${upstream.status}`,
+          code: 'STREAM_ERROR',
+          upstreamStatus: upstream.status,
+          detail: `Upstream stream returned HTTP ${upstream.status}`,
+        });
         return;
       }
 
@@ -293,10 +393,12 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         }
       }
     } catch (err) {
-      if (controller.signal.aborted) return;
+      clearTimeout(connectTimer);
+      if (clientClosed) return;
       const info = classifyFetchError(err);
+      console.error(`[Proxy /api/stream] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
       if (!res.headersSent) {
-        res.status(info.status).json({ error: info.message, code: info.code });
+        res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
       } else {
         res.end();
       }
