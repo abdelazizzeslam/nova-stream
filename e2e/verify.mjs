@@ -292,7 +292,7 @@ async function run() {
     await page.getByTestId('btn-player-close').click();
     await page.getByTestId('btn-nav-back').click();
 
-    // 12. Full End-to-End QR Pairing Phone Submit -> TV Auto-Login to Dashboard
+    // 12. Full End-to-End QR Pairing Phone Submit -> Auto-Fill Form + Focus Submit -> TV Login
     const tvContext = await browser.newContext({ viewport: { width: 1366, height: 820 } });
     const tvPage = await tvContext.newPage();
     tvPage.on('console', (msg) => {
@@ -319,9 +319,27 @@ async function run() {
     await phonePage.getByTestId('pair-btn-submit').click();
 
     await phonePage.getByTestId('pair-success').waitFor({ state: 'visible', timeout: 10_000 });
+    await tvPage.getByTestId('qr-received-badge').waitFor({ state: 'visible', timeout: 10_000 });
+
+    // Assert TV form fields were auto-filled cleanly and submit button received focus
+    assert.equal(await tvPage.getByTestId('input-profile-name').inputValue(), 'تلفاز الصالة');
+    assert.equal(await tvPage.getByTestId('input-server-url').inputValue(), MOCK_URL);
+    assert.equal(await tvPage.getByTestId('input-username').inputValue(), 'demo');
+    assert.equal(await tvPage.getByTestId('input-password').inputValue(), 'demo123');
+    const focusedTestId = await tvPage.evaluate(() =>
+      document.activeElement?.getAttribute('data-testid'),
+    );
+    assert.equal(
+      focusedTestId,
+      'btn-xtream-submit',
+      'Focus must move automatically to the Connect submit button after QR receive',
+    );
+
+    // One-press OK/Enter logs straight into Dashboard
+    await tvPage.keyboard.press('Enter');
     await tvPage.getByTestId('subscription-footer').waitFor({ state: 'visible', timeout: 15_000 });
     const tvPairStatus = await tvPage.getByTestId('subscription-status-badge').textContent();
-    assert.equal(tvPairStatus?.trim(), 'نشط', 'TV must auto-login to active Dashboard via QR pairing');
+    assert.equal(tvPairStatus?.trim(), 'نشط', 'TV must login to active Dashboard on submit');
     await tvContext.close();
 
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);

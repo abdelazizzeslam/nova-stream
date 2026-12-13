@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Eye,
@@ -14,7 +14,7 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { formatExpiryDate, isSubscriptionExpired, sanitizeServerUrl } from '../../utils/xtream';
-import { QrPairingPanel } from './QrPairingPanel';
+import { QrPairingPanel, type PairingReceivedPayload } from './QrPairingPanel';
 
 export const OnboardingScreen: React.FC = () => {
   const lang = useAppStore((s) => s.language);
@@ -37,6 +37,36 @@ export const OnboardingScreen: React.FC = () => {
   const [serverUrl, setServerUrl] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [errorText, setErrorText] = useState('');
+  const xtreamSubmitRef = useRef<HTMLButtonElement | null>(null);
+  const m3uSubmitRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleCredentialsReceived = useCallback((payload: PairingReceivedPayload) => {
+    setErrorText('');
+    setProfileName(payload.name || '');
+    if (payload.type === 'xtream') {
+      setTab('xtream');
+      setServerUrl(payload.serverUrl);
+      setUsername(payload.username);
+      setPassword(payload.password);
+      window.requestAnimationFrame(() => {
+        const btn = xtreamSubmitRef.current;
+        if (btn) {
+          btn.focus();
+          btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    } else {
+      setTab('m3u');
+      setM3uUrl(payload.m3uUrl);
+      window.requestAnimationFrame(() => {
+        const btn = m3uSubmitRef.current;
+        if (btn) {
+          btn.focus();
+          btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    }
+  }, []);
 
   const sanitizedPreview = useMemo(() => {
     if (!serverUrl.trim()) return '';
@@ -290,6 +320,7 @@ export const OnboardingScreen: React.FC = () => {
               </div>
 
               <button
+                ref={xtreamSubmitRef}
                 type="submit"
                 data-focusable="true"
                 data-testid="btn-xtream-submit"
@@ -339,8 +370,10 @@ export const OnboardingScreen: React.FC = () => {
               </div>
 
               <button
+                ref={m3uSubmitRef}
                 type="submit"
                 data-focusable="true"
+                data-testid="btn-m3u-submit"
                 disabled={isSyncing}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 text-slate-950 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60"
               >
@@ -417,7 +450,7 @@ export const OnboardingScreen: React.FC = () => {
 
         {/* QR Code Quick Login Panel */}
         <aside className="lg:col-span-4">
-          <QrPairingPanel />
+          <QrPairingPanel onCredentialsReceived={handleCredentialsReceived} />
         </aside>
       </main>
 

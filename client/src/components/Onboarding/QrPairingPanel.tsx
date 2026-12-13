@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { AlertCircle, Loader2, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import {
   ackPairingSession,
   createPairingSession,
@@ -11,12 +11,28 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { isNativePlatform } from '../../utils/platform';
 
-export const QrPairingPanel: React.FC = () => {
+export type PairingReceivedPayload =
+  | {
+      type: 'xtream';
+      name?: string;
+      serverUrl: string;
+      username: string;
+      password: string;
+    }
+  | {
+      type: 'm3u';
+      name?: string;
+      m3uUrl: string;
+    };
+
+interface QrPairingPanelProps {
+  onCredentialsReceived?: (payload: PairingReceivedPayload) => void;
+}
+
+export const QrPairingPanel: React.FC<QrPairingPanelProps> = ({ onCredentialsReceived }) => {
   const lang = useAppStore((s) => s.language);
   const customProxyBase = useAppStore((s) => s.customProxyBase);
   const pairingServerUrl = useAppStore((s) => s.pairingServerUrl);
-  const loginXtreamProfile = useAppStore((s) => s.loginXtreamProfile);
-  const loginM3uProfile = useAppStore((s) => s.loginM3uProfile);
   const addToast = useAppStore((s) => s.addToast);
   const t = getTranslator(lang);
 
@@ -27,12 +43,14 @@ export const QrPairingPanel: React.FC = () => {
   const [code, setCode] = useState<string>('');
   const [lanUrl, setLanUrl] = useState<string>('');
   const [status, setStatus] = useState<
-    'loading' | 'pending' | 'connecting' | 'expired' | 'error'
+    'loading' | 'pending' | 'received' | 'expired' | 'error'
   >('loading');
   const [pairError, setPairError] = useState<string>('');
 
   const inFlightRef = useRef(false);
   const handledCodeRef = useRef<string>('');
+  const callbackRef = useRef(onCredentialsReceived);
+  callbackRef.current = onCredentialsReceived;
 
   const initSession = useCallback(async () => {
     if (standaloneNoPairing) return;
@@ -86,52 +104,13 @@ export const QrPairingPanel: React.FC = () => {
         }
         if (res.status === 'completed' && res.payload) {
           handledCodeRef.current = code;
-          setStatus('connecting');
+          const receivedPayload = res.payload;
+          await ackPairingSession(code, pairingBase).catch(() => {});
+          if (cancelled) return;
+          setStatus('received');
           setPairError('');
-
-          let timeoutId: number | undefined;
-          const timeoutPromise = new Promise<never>((_resolve, reject) => {
-            timeoutId = window.setTimeout(() => reject(new Error('QR_LOGIN_TIMEOUT')), 30_000);
-          });
-
-          try {
-            await ackPairingSession(code, pairingBase);
-            const payload = res.payload;
-            const loginPromise =
-              payload.type === 'xtream'
-                ? loginXtreamProfile({
-                    name: payload.name,
-                    serverUrl: payload.serverUrl,
-                    username: payload.username,
-                    password: payload.password,
-                  })
-                : loginM3uProfile({
-                    name: payload.name,
-                    m3uUrl: payload.m3uUrl,
-                  });
-
-            const loginRes = await Promise.race([loginPromise, timeoutPromise]);
-            if (!cancelled && !loginRes.ok) {
-              const msg = t.errors[loginRes.error.code] || loginRes.error.message;
-              setPairError(msg);
-              setStatus('error');
-              handledCodeRef.current = '';
-              addToast(msg, 'error');
-            }
-          } catch (loginErr) {
-            if (!cancelled) {
-              const isTimeout =
-                loginErr instanceof Error && loginErr.message === 'QR_LOGIN_TIMEOUT';
-              const msg = isTimeout ? t.qrTimeoutError : t.errors.UNREACHABLE;
-              setPairError(msg);
-              setStatus('error');
-              handledCodeRef.current = '';
-              addToast(msg, 'error');
-            }
-          } finally {
-            if (timeoutId !== undefined) window.clearTimeout(timeoutId);
-            inFlightRef.current = false;
-          }
+          addToast(t.qrReceivedSuccess, 'success');
+          callbackRef.current?.(receivedPayload);
         }
       } catch {
         // transient polling error, wait for next tick
@@ -148,16 +127,7 @@ export const QrPairingPanel: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [
-    standaloneNoPairing,
-    status,
-    code,
-    pairingBase,
-    loginXtreamProfile,
-    loginM3uProfile,
-    addToast,
-    t,
-  ]);
+  }, [standaloneNoPairing, status, code, pairingBase, addToast, t]);
 
   if (standaloneNoPairing) {
     return (
@@ -183,76 +153,87 @@ export const QrPairingPanel: React.FC = () => {
 
       <p className="text-xs text-slate-400 leading-relaxed max-w-xs">{t.qrLoginSubtitle}</p>
 
-      <div className="p-3.5 rounded-2xl bg-white shadow-lg">
-        {lanUrl && status === 'pending' ? (
-          <QRCodeSVG value={lanUrl} size={156} level="M" />
-        ) : (
-          <div className="w-[156px] h-[156px] flex flex-col items-center justify-center gap-2 bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl px-2">
-            {status === 'connecting' ? (
-              <>
-                <Loader2 className="w-6 h-6 animate-spin text-cyan-600" />
-                <span>{t.connecting}</span>
-              </>
+      {status === 'received' ? (
+        <div
+          data-testid="qr-received-badge"
+          className="w-full rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-4 space-y-3"
+        >
+          <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto" />
+          <p className="text-sm font-bold text-emerald-200 leading-relaxed">
+            {t.qrReceivedSuccess}
+          </p>
+          <button
+            type="button"
+            data-focusable="true"
+            data-testid="btn-qr-new-code"
+            onClick={() => void initSession()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white border border-white/15"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{t.qrNewCode}</span>
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="p-3.5 rounded-2xl bg-white shadow-lg">
+            {lanUrl && status === 'pending' ? (
+              <QRCodeSVG value={lanUrl} size={156} level="M" />
             ) : (
-              <span>{status === 'expired' ? t.qrExpired : '...'}</span>
+              <div className="w-[156px] h-[156px] flex items-center justify-center bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl px-2">
+                <span>{status === 'expired' ? t.qrExpired : '...'}</span>
+              </div>
             )}
           </div>
-        )}
-      </div>
 
-      {pairError && (
-        <div
-          role="alert"
-          data-testid="qr-login-error"
-          className="w-full rounded-xl bg-rose-500/15 border border-rose-500/40 p-2.5 text-xs text-rose-200 flex items-start gap-2 text-start"
-        >
-          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
-          <span>{pairError}</span>
-        </div>
-      )}
+          {pairError && (
+            <div
+              role="alert"
+              data-testid="qr-login-error"
+              className="w-full rounded-xl bg-rose-500/15 border border-rose-500/40 p-2.5 text-xs text-rose-200 flex items-start gap-2 text-start"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+              <span>{pairError}</span>
+            </div>
+          )}
 
-      {code && (
-        <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">
-            {t.qrCodeLabel}
+          {code && (
+            <div className="space-y-1">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                {t.qrCodeLabel}
+              </div>
+              <div
+                dir="ltr"
+                data-testid="pairing-code"
+                className="text-2xl font-extrabold tracking-[0.3em] text-cyan-300 bg-slate-900/90 border border-cyan-500/30 rounded-xl px-4 py-1.5"
+              >
+                {code}
+              </div>
+            </div>
+          )}
+
+          {lanUrl && (
+            <div
+              dir="ltr"
+              className="text-[11px] text-slate-400 break-all max-w-[260px] bg-black/25 rounded-lg px-2.5 py-1.5 border border-white/5"
+            >
+              {lanUrl}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <span>{status === 'expired' ? t.qrExpired : t.qrWaiting}</span>
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={() => void initSession()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-cyan-300 border border-white/10"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{t.qrRefresh}</span>
+            </button>
           </div>
-          <div
-            dir="ltr"
-            data-testid="pairing-code"
-            className="text-2xl font-extrabold tracking-[0.3em] text-cyan-300 bg-slate-900/90 border border-cyan-500/30 rounded-xl px-4 py-1.5"
-          >
-            {code}
-          </div>
-        </div>
+        </>
       )}
-
-      {lanUrl && (
-        <div
-          dir="ltr"
-          className="text-[11px] text-slate-400 break-all max-w-[260px] bg-black/25 rounded-lg px-2.5 py-1.5 border border-white/5"
-        >
-          {lanUrl}
-        </div>
-      )}
-
-      <div className="flex items-center gap-2 text-xs text-slate-400">
-        <span>
-          {status === 'connecting'
-            ? t.connecting
-            : status === 'expired'
-              ? t.qrExpired
-              : t.qrWaiting}
-        </span>
-        <button
-          type="button"
-          data-focusable="true"
-          onClick={() => void initSession()}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-cyan-300 border border-white/10"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>{t.qrRefresh}</span>
-        </button>
-      </div>
     </div>
   );
 };
