@@ -5,3 +5,5 @@ server/dist
 client/android
 .env
 *.log
+webos/stage
+webos/*.ipk

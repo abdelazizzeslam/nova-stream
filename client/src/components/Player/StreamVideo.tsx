@@ -7,7 +7,7 @@ import {
   resolveStreamUrl,
   shouldFallbackToProxy,
 } from '../../utils/xtream';
-import { isNativePlatform } from '../../utils/platform';
+import { isDirectStandaloneApp } from '../../utils/platform';
 import { useAppStore } from '../../store/useAppStore';
 
 export interface TrackOption {
@@ -100,7 +100,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     const video = internalVideoRef.current;
     if (!video || !rawUrl) return;
 
-    const native = isNativePlatform();
+    const native = isDirectStandaloneApp();
     const pageProtocol = typeof window !== 'undefined' ? window.location.protocol : 'http:';
     activeRouteRef.current = resolveInitialStreamRoute(rawUrl, playbackMode, {
       isNative: native,

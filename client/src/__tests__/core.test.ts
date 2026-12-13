@@ -15,6 +15,7 @@ import {
 import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
+import { isWebOsApp } from '../utils/platform';
 
 describe('Xtream URL Sanitizer', () => {
   it('prepends http:// when omitted and strips trailing slashes', () => {
@@ -176,5 +177,15 @@ describe('24-Hour Smart Catalog Cache Freshness', () => {
     expect(shouldAutoSyncCatalog(now - 60_000, false, now)).toBe(true);
     expect(shouldAutoSyncCatalog(null, true, now)).toBe(true);
     expect(shouldAutoSyncCatalog(0, true, now)).toBe(true);
+  });
+});
+
+describe('LG webOS Runtime Detection', () => {
+  it('detects webOSSystem / PalmSystem / file: packaged environments accurately', () => {
+    expect(isWebOsApp({ webOSSystem: {}, location: { protocol: 'http:' } })).toBe(true);
+    expect(isWebOsApp({ PalmSystem: {}, location: { protocol: 'http:' } })).toBe(true);
+    expect(isWebOsApp({ location: { protocol: 'file:' } })).toBe(true);
+    expect(isWebOsApp({ location: { protocol: 'http:' } })).toBe(false);
+    expect(isWebOsApp({ location: { protocol: 'https:' } })).toBe(false);
   });
 });

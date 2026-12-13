@@ -9,7 +9,7 @@ import {
 } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
-import { isNativePlatform } from '../../utils/platform';
+import { isDirectStandaloneApp } from '../../utils/platform';
 
 export type PairingReceivedPayload =
   | {
@@ -36,9 +36,9 @@ export const QrPairingPanel: React.FC<QrPairingPanelProps> = ({ onCredentialsRec
   const addToast = useAppStore((s) => s.addToast);
   const t = getTranslator(lang);
 
-  const isNative = isNativePlatform();
+  const standaloneApp = isDirectStandaloneApp();
   const pairingBase = (pairingServerUrl || customProxyBase || '').trim().replace(/\/+$/, '');
-  const standaloneNoPairing = isNative && !pairingBase;
+  const standaloneNoPairing = standaloneApp && !pairingBase;
 
   const [code, setCode] = useState<string>('');
   const [lanUrl, setLanUrl] = useState<string>('');

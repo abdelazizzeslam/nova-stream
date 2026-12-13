@@ -10,6 +10,7 @@
     "dev": "concurrently -n SERVER,CLIENT -c cyan,magenta \"npm --workspace=server run dev\" \"npm --workspace=client run dev\"",
     "dev:mock": "npm --workspace=server run mock",
     "build": "npm --workspace=server run build && npm --workspace=client run build",
+    "build:webos": "node scripts/build-webos.mjs",
     "start": "npm --workspace=server run start",
     "typecheck": "npm --workspace=server run typecheck && npm --workspace=client run typecheck",
     "test": "vitest run",

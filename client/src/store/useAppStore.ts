@@ -45,7 +45,7 @@ import {
   sanitizeServerUrl,
   sortRecentlyAdded,
 } from '../utils/xtream';
-import { isNativePlatform } from '../utils/platform';
+import { isDirectStandaloneApp } from '../utils/platform';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 
 interface PersistedState {
@@ -192,7 +192,7 @@ export const useAppStore = create<AppStore>()(
       profiles: [],
       activeProfileId: null,
       language: 'ar',
-      playbackMode: isNativePlatform() ? 'direct' : 'smart',
+      playbackMode: isDirectStandaloneApp() ? 'direct' : 'smart',
       useStreamProxy: false,
       customProxyBase: '',
       pairingServerUrl: '',

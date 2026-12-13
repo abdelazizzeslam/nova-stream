@@ -198,6 +198,13 @@ export const translations = {
     cacheCleared: 'تم مسح الذاكرة المؤقتة بنجاح',
     settingsExported: 'تم تصدير الإعدادات بنجاح',
     settingsImported: 'تم استيراد الإعدادات بنجاح',
+    webOsStandaloneBadge: 'تطبيق LG webOS مستقل 100% (اتصال مباشر بدون خادم)',
+    exitConfirmTitle: 'هل تريد الخروج من CINEVA IPTV؟',
+    exitConfirmSubtitle: 'يمكنك اختيار إلغاء للبقاء داخل التطبيق.',
+    exitConfirmYes: 'نعم، خروج',
+    privacyPolicy: 'سياسة الخصوصية',
+    termsOfService: 'شروط الاستخدام',
+    legalSectionTitle: 'المعلومات القانونية والخصوصية',
   },
   en: {
     appName: 'CINEVA IPTV',
@@ -389,6 +396,13 @@ export const translations = {
     cacheCleared: 'Cache cleared successfully',
     settingsExported: 'Settings exported',
     settingsImported: 'Settings imported',
+    webOsStandaloneBadge: '100% Standalone LG webOS App (Direct Zero-Server Mode)',
+    exitConfirmTitle: 'Exit CINEVA IPTV?',
+    exitConfirmSubtitle: 'Select Cancel to stay in the app.',
+    exitConfirmYes: 'Yes, Exit',
+    privacyPolicy: 'Privacy Policy',
+    termsOfService: 'Terms of Service',
+    legalSectionTitle: 'Legal & Privacy',
   },
 } as const;
 

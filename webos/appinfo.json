@@ -1,0 +1,16 @@
+{
+  "id": "com.cineva.iptv",
+  "version": "1.0.0",
+  "vendor": "CINEVA",
+  "type": "web",
+  "main": "index.html",
+  "title": "CINEVA IPTV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "splashBackground": "splash.png",
+  "bgColor": "#0A0F1E",
+  "iconColor": "#0A0F1E",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": false
+}

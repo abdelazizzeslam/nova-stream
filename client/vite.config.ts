@@ -2,15 +2,21 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import legacy from '@vitejs/plugin-legacy';
 import { VitePWA } from 'vite-plugin-pwa';
+import path from 'node:path';
+
+const isWebOsBuild = process.env.VITE_WEBOS_BUILD === 'true';
 
 export default defineConfig({
+  base: isWebOsBuild ? './' : '/',
   plugins: [
     react(),
     legacy({
       targets: ['chrome >= 53', 'safari >= 11'],
       modernPolyfills: true,
     }),
-    VitePWA({
+    ...(!isWebOsBuild
+      ? [
+          VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.ico',
@@ -48,6 +54,8 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
       },
     }),
+        ]
+      : []),
   ],
   server: {
     host: true,
@@ -62,7 +70,8 @@ export default defineConfig({
   build: {
     target: 'es2015',
     cssTarget: 'chrome61',
-    outDir: 'dist',
+    outDir: isWebOsBuild ? path.resolve(__dirname, '../webos/stage') : 'dist',
+    emptyOutDir: true,
     sourcemap: false,
   },
 });

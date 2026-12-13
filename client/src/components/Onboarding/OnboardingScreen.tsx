@@ -457,8 +457,34 @@ export const OnboardingScreen: React.FC = () => {
         </aside>
       </main>
 
-      <footer className="relative z-10 max-w-6xl w-full mx-auto text-center text-xs text-[#94A3B8]">
-        CINEVA IPTV • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture
+      <footer className="relative z-10 max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#94A3B8]">
+        <span>CINEVA IPTV • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture</span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            tabIndex={0}
+            data-focusable="true"
+            data-testid="link-privacy"
+            onClick={() => {
+              window.location.hash = '#/privacy';
+            }}
+            className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
+          >
+            {t.privacyPolicy}
+          </button>
+          <button
+            type="button"
+            tabIndex={0}
+            data-focusable="true"
+            data-testid="link-terms"
+            onClick={() => {
+              window.location.hash = '#/terms';
+            }}
+            className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
+          >
+            {t.termsOfService}
+          </button>
+        </div>
       </footer>
     </div>
   );

@@ -25,7 +25,7 @@ import {
   formatDurationSeconds,
   resolveInitialStreamRoute,
 } from '../../utils/xtream';
-import { isNativePlatform } from '../../utils/platform';
+import { isDirectStandaloneApp } from '../../utils/platform';
 import { StreamVideo, type TrackOption } from './StreamVideo';
 
 export const VideoPlayerOverlay: React.FC = () => {
@@ -81,7 +81,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   const routeKey = playerRequest ? `${playerRequest.rawUrl}|${playbackMode}` : '';
   const initialRoute: StreamRoute = playerRequest
     ? resolveInitialStreamRoute(playerRequest.rawUrl, playbackMode, {
-        isNative: isNativePlatform(),
+        isNative: isDirectStandaloneApp(),
         pageProtocol: typeof window !== 'undefined' ? window.location.protocol : 'http:',
       })
     : 'direct';

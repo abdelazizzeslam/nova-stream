@@ -1,10 +1,12 @@
 import React, { useRef, useState } from 'react';
 import {
   Download,
+  FileText,
   Globe,
   Lock,
   RefreshCw,
   Shield,
+  ShieldCheck,
   Sliders,
   Trash2,
   Upload,
@@ -12,7 +14,7 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import type { AspectRatioMode, PlaybackMode } from '../../types/iptv';
-import { isNativePlatform } from '../../utils/platform';
+import { isDirectStandaloneApp, isWebOsApp } from '../../utils/platform';
 import { PinModal } from '../Common/PinModal';
 
 export const SettingsScreen: React.FC = () => {
@@ -130,9 +132,9 @@ export const SettingsScreen: React.FC = () => {
             <Sliders className="w-4 h-4" />
             <span>{t.playbackSettings}</span>
           </div>
-          {isNativePlatform() && (
+          {isDirectStandaloneApp() && (
             <span className="px-3 py-1 rounded-full bg-[#064E3B] border border-[#10B981] text-[#6EE7B7] text-[11px] font-bold">
-              {t.nativeStandaloneBadge}
+              {isWebOsApp() ? t.webOsStandaloneBadge : t.nativeStandaloneBadge}
             </span>
           )}
         </div>
@@ -331,6 +333,43 @@ export const SettingsScreen: React.FC = () => {
           >
             <RefreshCw className="w-4 h-4" />
             <span>{t.syncNow}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Legal & Privacy */}
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-4">
+        <div className="flex items-center gap-2 text-[#22D3EE] font-bold text-sm">
+          <ShieldCheck className="w-4 h-4" />
+          <span>{t.legalSectionTitle}</span>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            tabIndex={0}
+            data-focusable="true"
+            data-testid="settings-link-privacy"
+            onClick={() => {
+              window.location.hash = '#/privacy';
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
+          >
+            <ShieldCheck className="w-4 h-4 text-[#22D3EE]" />
+            <span>{t.privacyPolicy}</span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={0}
+            data-focusable="true"
+            data-testid="settings-link-terms"
+            onClick={() => {
+              window.location.hash = '#/terms';
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
+          >
+            <FileText className="w-4 h-4 text-[#A5B4FC]" />
+            <span>{t.termsOfService}</span>
           </button>
         </div>
       </section>

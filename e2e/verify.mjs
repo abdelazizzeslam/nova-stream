@@ -108,6 +108,23 @@ async function run() {
     const pairingCode = await page.getByTestId('pairing-code').textContent();
     assert.match(pairingCode?.trim() || '', /^\d{6}$/, 'QR pairing 6-digit code must render');
 
+    // 1b. Legal pages (Privacy Policy & Terms of Service) via /#/privacy and /#/terms
+    await page.getByTestId('link-privacy').click();
+    await page.getByTestId('legal-page-privacy').waitFor({ state: 'visible' });
+    const privacyText = await page.getByTestId('legal-page-privacy').textContent();
+    assert.ok(privacyText?.includes('BYOP'), 'Privacy Policy must state BYOP notice');
+    await page.getByTestId('btn-legal-lang').click();
+    assert.equal(await page.evaluate(() => document.documentElement.dir), 'ltr');
+    await page.getByTestId('btn-legal-lang').click();
+    assert.equal(await page.evaluate(() => document.documentElement.dir), 'rtl');
+    await page.getByTestId('btn-legal-back').click();
+    await page.getByTestId('input-server-url').waitFor({ state: 'visible' });
+
+    await page.getByTestId('link-terms').click();
+    await page.getByTestId('legal-page-terms').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-legal-back').click();
+    await page.getByTestId('input-server-url').waitFor({ state: 'visible' });
+
     // 2. Test invalid login -> friendly Arabic error
     await page.getByTestId('input-server-url').fill(MOCK_URL);
     await page.getByTestId('input-username').fill('invalid_user');
@@ -374,6 +391,31 @@ async function run() {
 
     await page.keyboard.press('Escape');
     await page.getByTestId('card-movies').waitFor({ state: 'visible' });
+
+    // 10c. LG Remote Back (keyCode=461 / Escape) on top-level Dashboard -> Exit Confirm Modal
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '',
+          keyCode: 461,
+          which: 461,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await page.getByTestId('exit-confirm-modal').waitFor({ state: 'visible' });
+    await page.waitForTimeout(80);
+    const exitCancelFocused = await page.evaluate(() =>
+      document.activeElement?.getAttribute('data-testid'),
+    );
+    assert.equal(
+      exitCancelFocused,
+      'btn-exit-cancel',
+      'Exit modal must auto-focus Cancel button to prevent accidental exits',
+    );
+    await page.keyboard.press('Escape');
+    await page.getByTestId('exit-confirm-modal').waitFor({ state: 'hidden' });
 
     // 11. Settings -> Playback Mode switch (Smart -> Proxy) & Language toggle AR <-> EN
     await page.getByTestId('btn-settings').click();

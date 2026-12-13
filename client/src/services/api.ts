@@ -10,7 +10,7 @@ import type {
   VodStream,
   XtreamAuthResponse,
 } from '../types/iptv';
-import { isNativePlatform, nativeHttpGet } from '../utils/platform';
+import { directHttpGet, isDirectStandaloneApp } from '../utils/platform';
 import { sanitizeServerUrl } from '../utils/xtream';
 
 function apiEndpoint(path: string, customProxyBase?: string): string {
@@ -81,7 +81,7 @@ const LARGE_NATIVE_ACTIONS = new Set([
   'get_series_categories',
 ]);
 
-async function callNativeXtream<T>(
+async function callDirectXtream<T>(
   serverUrl: string,
   username: string,
   password: string,
@@ -93,14 +93,14 @@ async function callNativeXtream<T>(
 
   let res: { status: number; data: unknown };
   try {
-    res = await nativeHttpGet(targetUrl, timeoutMs);
+    res = await directHttpGet(targetUrl, timeoutMs);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const parsedTarget = new URL(targetUrl);
     if (!/timeout|timed out/i.test(msg) && !parsedTarget.port) {
       try {
         parsedTarget.protocol = parsedTarget.protocol === 'http:' ? 'https:' : 'http:';
-        res = await nativeHttpGet(parsedTarget.toString(), timeoutMs);
+        res = await directHttpGet(parsedTarget.toString(), timeoutMs);
       } catch (altErr) {
         const altMsg = altErr instanceof Error ? altErr.message : String(altErr);
         if (/timeout|timed out/i.test(altMsg)) {
@@ -141,8 +141,8 @@ export async function authenticateXtream(
   password: string,
   customProxyBase?: string,
 ): Promise<XtreamAuthResponse> {
-  if (isNativePlatform()) {
-    return callNativeXtream<XtreamAuthResponse>(serverUrl, username, password);
+  if (isDirectStandaloneApp()) {
+    return callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
   }
   return postProxyJson<XtreamAuthResponse>(
     '/api/xtream',
@@ -159,8 +159,8 @@ export async function fetchXtreamAction<T>(
   params?: Record<string, string | number>,
   customProxyBase?: string,
 ): Promise<T> {
-  if (isNativePlatform()) {
-    return callNativeXtream<T>(serverUrl, username, password, action, params);
+  if (isDirectStandaloneApp()) {
+    return callDirectXtream<T>(serverUrl, username, password, action, params);
   }
   return postProxyJson<T>(
     '/api/xtream',
@@ -275,12 +275,12 @@ export async function fetchXmltvEpg(
   password: string,
   proxyBase?: string,
 ): Promise<string> {
-  if (isNativePlatform()) {
+  if (isDirectStandaloneApp()) {
     const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
     const target = new URL(`${cleanBase}/xmltv.php`);
     target.searchParams.set('username', username.trim());
     target.searchParams.set('password', password.trim());
-    const res = await nativeHttpGet(target.toString(), 30_000);
+    const res = await directHttpGet(target.toString(), 30_000);
     if (res.status < 200 || res.status >= 300) {
       throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
     }
@@ -298,9 +298,9 @@ export async function fetchXmltvEpg(
 }
 
 export async function fetchM3uPlaylist(url: string, proxyBase?: string): Promise<string> {
-  if (isNativePlatform()) {
+  if (isDirectStandaloneApp()) {
     const cleanUrl = sanitizeServerUrl(url);
-    const res = await nativeHttpGet(cleanUrl, 20_000);
+    const res = await directHttpGet(cleanUrl, 20_000);
     if (res.status < 200 || res.status >= 300) {
       throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
     }
