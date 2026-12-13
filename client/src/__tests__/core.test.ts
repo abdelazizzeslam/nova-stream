@@ -14,6 +14,7 @@ import {
 } from '../utils/xtream';
 import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
 import { parseM3uPlaylist } from '../utils/m3uParser';
+import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
 
 describe('Xtream URL Sanitizer', () => {
   it('prepends http:// when omitted and strips trailing slashes', () => {
@@ -155,5 +156,25 @@ describe('Standalone Native Mode & Smart Direct-First Routing', () => {
       `/api/stream?url=${encodeURIComponent(httpStream)}`,
     );
     expect(resolveStreamUrl(httpStream, 'direct')).toBe(httpStream);
+  });
+});
+
+describe('24-Hour Smart Catalog Cache Freshness', () => {
+  it('skips auto-sync when cache is younger than 24 hours and triggers sync at >= 24 hours', () => {
+    const now = 1_800_000_000_000;
+    expect(CATALOG_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000);
+
+    // Fresh cache (< 24h): skip auto-sync
+    expect(shouldAutoSyncCatalog(now - 60_000, true, now)).toBe(false);
+    expect(shouldAutoSyncCatalog(now - (CATALOG_CACHE_TTL_MS - 1), true, now)).toBe(false);
+
+    // Stale cache (>= 24h): trigger auto-sync
+    expect(shouldAutoSyncCatalog(now - CATALOG_CACHE_TTL_MS, true, now)).toBe(true);
+    expect(shouldAutoSyncCatalog(now - CATALOG_CACHE_TTL_MS - 3_600_000, true, now)).toBe(true);
+
+    // Missing/empty cache: trigger auto-sync
+    expect(shouldAutoSyncCatalog(now - 60_000, false, now)).toBe(true);
+    expect(shouldAutoSyncCatalog(null, true, now)).toBe(true);
+    expect(shouldAutoSyncCatalog(0, true, now)).toBe(true);
   });
 });

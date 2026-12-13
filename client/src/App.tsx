@@ -48,7 +48,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     void hydrateActiveProfile().then(() => {
       if (useAppStore.getState().activeProfileId) {
-        void syncActiveProfile(true);
+        void syncActiveProfile(false);
       }
     });
   }, [hydrateActiveProfile, syncActiveProfile]);

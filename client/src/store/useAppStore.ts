@@ -31,7 +31,13 @@ import {
   fetchVodCategories,
   fetchVodStreams,
 } from '../services/api';
-import { clearAllCatalogCache, clearProfileCache, loadCatalogCache, saveCatalogCache } from '../services/cache';
+import {
+  clearAllCatalogCache,
+  clearProfileCache,
+  loadCatalogCache,
+  saveCatalogCache,
+  shouldAutoSyncCatalog,
+} from '../services/cache';
 import {
   classifyXtreamError,
   cleanCredential,
@@ -328,11 +334,11 @@ export const useAppStore = create<AppStore>()(
             series: existing ? state.series : [],
           }));
 
-          // Hydrate any cached items immediately, then sync Live -> VOD -> Series in background
+          // Hydrate cached items immediately and only auto-sync if missing or >= 24h old
           if (existing) {
-            void get().hydrateActiveProfile();
+            await get().hydrateActiveProfile();
           }
-          void get().syncActiveProfile(true);
+          void get().syncActiveProfile(false);
           return { ok: true };
         } catch (err) {
           const classified = classifyXtreamError(err);
@@ -406,7 +412,7 @@ export const useAppStore = create<AppStore>()(
           syncError: null,
         });
         await get().hydrateActiveProfile();
-        await get().syncActiveProfile(true);
+        void get().syncActiveProfile(false);
       },
 
       deleteProfile: async (profileId) => {
@@ -458,14 +464,33 @@ export const useAppStore = create<AppStore>()(
         }
       },
 
-      syncActiveProfile: async (forceNetwork = true) => {
+      syncActiveProfile: async (forceNetwork = false) => {
         const { activeProfileId, profiles, customProxyBase } = get();
         const profile = profiles.find((p) => p.id === activeProfileId);
         if (!profile) return;
 
         if (!forceNetwork) {
-          await get().hydrateActiveProfile();
-          return;
+          const cached = await loadCatalogCache(profile.id);
+          const hasData = Boolean(
+            cached &&
+              (cached.liveStreams.length > 0 ||
+                cached.vodStreams.length > 0 ||
+                cached.series.length > 0),
+          );
+          if (cached) {
+            set({
+              liveCategories: cached.liveCategories,
+              liveStreams: cached.liveStreams,
+              vodCategories: cached.vodCategories,
+              vodStreams: sortRecentlyAdded(cached.vodStreams),
+              seriesCategories: cached.seriesCategories,
+              series: sortRecentlyAdded(cached.series),
+              lastSyncedAt: cached.syncedAt,
+            });
+          }
+          if (!shouldAutoSyncCatalog(cached?.syncedAt, hasData)) {
+            return;
+          }
         }
 
         const syncToken = ++activeSyncToken;

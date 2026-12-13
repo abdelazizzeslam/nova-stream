@@ -88,8 +88,8 @@ export const SettingsScreen: React.FC = () => {
       <h1 className="text-2xl font-extrabold text-white">{t.settings}</h1>
 
       {/* Language */}
-      <section className="glass-card rounded-3xl p-5 space-y-3">
-        <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm">
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-3">
+        <div className="flex items-center gap-2 text-[#22D3EE] font-bold text-sm">
           <Globe className="w-4 h-4" />
           <span>{t.languageLabel}</span>
         </div>
@@ -101,8 +101,8 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => setLanguage('ar')}
             className={`py-3 rounded-2xl text-sm font-bold border ${
               lang === 'ar'
-                ? 'bg-cyan-500 text-slate-950 border-cyan-400'
-                : 'bg-white/5 text-slate-200 border-white/10'
+                ? 'bg-[#06B6D4] text-[#030712] border-[#22D3EE]'
+                : 'bg-[#162033] text-white border-[#2A3B5C] hover:bg-[#1E293B]'
             }`}
           >
             {t.arabicRtl}
@@ -114,8 +114,8 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => setLanguage('en')}
             className={`py-3 rounded-2xl text-sm font-bold border ${
               lang === 'en'
-                ? 'bg-cyan-500 text-slate-950 border-cyan-400'
-                : 'bg-white/5 text-slate-200 border-white/10'
+                ? 'bg-[#06B6D4] text-[#030712] border-[#22D3EE]'
+                : 'bg-[#162033] text-white border-[#2A3B5C] hover:bg-[#1E293B]'
             }`}
           >
             {t.englishLtr}
@@ -124,21 +124,21 @@ export const SettingsScreen: React.FC = () => {
       </section>
 
       {/* Proxy & Playback Mode */}
-      <section className="glass-card rounded-3xl p-5 space-y-4">
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-indigo-400 font-bold text-sm">
+          <div className="flex items-center gap-2 text-[#A5B4FC] font-bold text-sm">
             <Sliders className="w-4 h-4" />
             <span>{t.playbackSettings}</span>
           </div>
           {isNativePlatform() && (
-            <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
+            <span className="px-3 py-1 rounded-full bg-[#064E3B] border border-[#10B981] text-[#6EE7B7] text-[11px] font-bold">
               {t.nativeStandaloneBadge}
             </span>
           )}
         </div>
 
         <div className="space-y-2">
-          <div className="text-xs font-semibold text-slate-300">{t.playbackModeLabel}</div>
+          <div className="text-xs font-semibold text-[#E2E8F0]">{t.playbackModeLabel}</div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {(
               [
@@ -155,12 +155,12 @@ export const SettingsScreen: React.FC = () => {
                 onClick={() => setPlaybackMode(opt.id)}
                 className={`p-3.5 rounded-2xl border text-start space-y-1 transition ${
                   playbackMode === opt.id
-                    ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-md'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                    ? 'bg-[#0E7490] border-[#22D3EE] text-white'
+                    : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
                 }`}
               >
-                <div className="text-xs font-extrabold">{opt.title}</div>
-                <div className="text-[11px] text-slate-400 leading-relaxed">{opt.desc}</div>
+                <div className="text-xs font-extrabold text-white">{opt.title}</div>
+                <div className="text-[11px] text-[#CBD5E1] leading-relaxed">{opt.desc}</div>
               </button>
             ))}
           </div>
@@ -168,7 +168,7 @@ export const SettingsScreen: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">{t.proxyUrlLabel}</label>
+            <label className="block text-xs text-[#E2E8F0] mb-1">{t.proxyUrlLabel}</label>
             <input
               dir="ltr"
               data-focusable="true"
@@ -176,12 +176,12 @@ export const SettingsScreen: React.FC = () => {
               value={customProxyBase}
               onChange={(e) => setCustomProxyBase(e.target.value)}
               placeholder="http://192.168.1.10:7860"
-              className="w-full rounded-xl bg-slate-900/90 border border-white/10 px-4 py-2.5 text-sm text-white"
+              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-2.5 text-sm text-white placeholder:text-[#94A3B8]"
             />
           </div>
 
           <div>
-            <label className="block text-xs text-slate-300 mb-1">{t.pairingServerUrlLabel}</label>
+            <label className="block text-xs text-[#E2E8F0] mb-1">{t.pairingServerUrlLabel}</label>
             <input
               dir="ltr"
               data-focusable="true"
@@ -189,19 +189,19 @@ export const SettingsScreen: React.FC = () => {
               value={pairingServerUrl}
               onChange={(e) => setPairingServerUrl(e.target.value)}
               placeholder={t.pairingServerUrlPlaceholder}
-              className="w-full rounded-xl bg-slate-900/90 border border-white/10 px-4 py-2.5 text-sm text-white"
+              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-2.5 text-sm text-white placeholder:text-[#94A3B8]"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">{t.aspectRatio}</label>
+            <label className="block text-xs text-[#E2E8F0] mb-1">{t.aspectRatio}</label>
             <select
               data-focusable="true"
               value={defaultAspectRatio}
               onChange={(e) => setDefaultAspectRatio(e.target.value as AspectRatioMode)}
-              className="w-full rounded-xl bg-slate-900/90 border border-white/10 px-3.5 py-2.5 text-sm text-white"
+              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-3.5 py-2.5 text-sm text-white"
             >
               <option value="fit">{t.aspectFit}</option>
               <option value="fill">{t.aspectFill}</option>
@@ -210,7 +210,7 @@ export const SettingsScreen: React.FC = () => {
           </div>
 
           <label className="flex items-center justify-between gap-3 pt-4 cursor-pointer">
-            <span className="text-sm font-semibold text-slate-200">{t.autoPlayNextLabel}</span>
+            <span className="text-sm font-semibold text-white">{t.autoPlayNextLabel}</span>
             <input
               type="checkbox"
               checked={autoPlayNextEpisode}
@@ -222,9 +222,9 @@ export const SettingsScreen: React.FC = () => {
       </section>
 
       {/* Parental Control */}
-      <section className="glass-card rounded-3xl p-5 space-y-4">
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
+          <div className="flex items-center gap-2 text-[#FBBF24] font-bold text-sm">
             <Shield className="w-4 h-4" />
             <span>{t.parentalControlTitle}</span>
           </div>
@@ -233,7 +233,7 @@ export const SettingsScreen: React.FC = () => {
               type="button"
               data-focusable="true"
               onClick={() => setPinModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/30 text-amber-200 text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#451A03] border border-[#F59E0B] text-[#FDE68A] text-xs font-bold"
             >
               <Lock className="w-3.5 h-3.5" />
               <span>{t.enablePin}</span>
@@ -243,7 +243,7 @@ export const SettingsScreen: React.FC = () => {
                 type="button"
                 data-focusable="true"
                 onClick={() => setParentalPin(null)}
-                className="px-3.5 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold"
+                className="px-3.5 py-2 rounded-xl bg-[#4C0519] border border-[#F43F5E] text-[#FDA4AF] text-xs font-bold"
               >
                 {t.disablePin}
               </button>
@@ -253,7 +253,7 @@ export const SettingsScreen: React.FC = () => {
 
         {allCategories.length > 0 && (
           <div className="space-y-2">
-            <div className="text-xs text-slate-400">{t.lockedCategories}</div>
+            <div className="text-xs text-[#CBD5E1]">{t.lockedCategories}</div>
             <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto p-1">
               {allCategories.map((cat) => {
                 const locked = lockedCategoryIds.includes(cat.id);
@@ -265,8 +265,8 @@ export const SettingsScreen: React.FC = () => {
                     onClick={() => toggleLockedCategory(cat.id)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
                       locked
-                        ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
-                        : 'bg-white/5 border-white/10 text-slate-300'
+                        ? 'bg-[#451A03] border-[#F59E0B] text-[#FDE68A]'
+                        : 'bg-[#162033] border-[#2A3B5C] text-white'
                     }`}
                   >
                     {locked ? '🔒 ' : ''}
@@ -280,16 +280,16 @@ export const SettingsScreen: React.FC = () => {
       </section>
 
       {/* Data & Cache */}
-      <section className="glass-card rounded-3xl p-5 space-y-4">
-        <div className="text-sm font-bold text-slate-200">{t.dataAndCache}</div>
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-4">
+        <div className="text-sm font-bold text-white">{t.dataAndCache}</div>
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
             data-focusable="true"
             onClick={handleExport}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
           >
-            <Download className="w-4 h-4 text-cyan-400" />
+            <Download className="w-4 h-4 text-[#22D3EE]" />
             <span>{t.exportSettings}</span>
           </button>
 
@@ -297,9 +297,9 @@ export const SettingsScreen: React.FC = () => {
             type="button"
             data-focusable="true"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
           >
-            <Upload className="w-4 h-4 text-indigo-400" />
+            <Upload className="w-4 h-4 text-[#A5B4FC]" />
             <span>{t.importSettings}</span>
           </button>
           <input
@@ -317,7 +317,7 @@ export const SettingsScreen: React.FC = () => {
               await clearAllCache();
               addToast(t.cacheCleared, 'success');
             }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-bold text-rose-200"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#4C0519] hover:bg-[#881337] border border-[#F43F5E] text-xs font-bold text-[#FFE4E6]"
           >
             <Trash2 className="w-4 h-4" />
             <span>{t.clearCache}</span>
@@ -327,7 +327,7 @@ export const SettingsScreen: React.FC = () => {
             type="button"
             data-focusable="true"
             onClick={() => void syncActiveProfile(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-bold text-cyan-200"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#083344] hover:bg-[#0E7490] border border-[#06B6D4] text-xs font-bold text-white"
           >
             <RefreshCw className="w-4 h-4" />
             <span>{t.syncNow}</span>

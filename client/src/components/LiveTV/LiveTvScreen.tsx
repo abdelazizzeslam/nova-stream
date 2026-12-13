@@ -99,7 +99,6 @@ export const LiveTvScreen: React.FC = () => {
     lockedCategoryIds,
   ]);
 
-  // Lazy-fetch EPG for first visible channels in EPG view or list
   useEffect(() => {
     const sample = filteredChannels.slice(0, viewMode === 'epg' ? 16 : 6);
     for (const ch of sample) {
@@ -113,7 +112,7 @@ export const LiveTvScreen: React.FC = () => {
   const virtualizer = useVirtualizer({
     count: filteredChannels.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => (viewMode === 'epg' ? 112 : 84),
+    estimateSize: () => (viewMode === 'epg' ? 128 : 96),
     overscan: 8,
   });
 
@@ -144,7 +143,7 @@ export const LiveTvScreen: React.FC = () => {
   const nowSec = Math.floor(Date.now() / 1000);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-[calc(100vh-120px)] min-h-[520px]">
+    <div className="flex flex-col lg:flex-row gap-5 h-[calc(100vh-120px)] min-h-[540px]">
       {pendingUnlockCat && (
         <PinModal
           mode="verify"
@@ -157,93 +156,131 @@ export const LiveTvScreen: React.FC = () => {
         />
       )}
 
-      {/* Categories Sidebar */}
-      <aside className="lg:col-span-3 glass-card rounded-3xl p-4 flex flex-col gap-3 overflow-hidden">
+      {/* Wide 10-Foot TV Categories Sidebar */}
+      <aside className="w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 flex flex-col gap-3 overflow-hidden max-h-[340px] lg:max-h-none">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+          <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
           <input
             data-focusable="true"
             type="text"
             value={catQuery}
             onChange={(e) => setCatQuery(e.target.value)}
             placeholder={t.searchCategories}
-            className="w-full rounded-xl bg-slate-900/90 border border-white/10 ps-9 pe-3 py-2 text-xs text-white placeholder:text-slate-500"
+            className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] ps-10 pe-3 py-3 text-base text-white placeholder:text-[#94A3B8]"
           />
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-1.5 pe-1">
+        <div className="flex-1 overflow-y-auto space-y-2 pe-1">
           <button
             type="button"
             data-focusable="true"
             onClick={() => selectCategory('__all__')}
-            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold ${
+            className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__all__'
-                ? 'bg-cyan-500 text-slate-950'
-                : 'text-slate-200 hover:bg-white/5'
+                ? 'bg-[#06B6D4] border-[#22D3EE] text-[#030712]'
+                : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
             }`}
           >
-            <span className="flex items-center gap-2">
-              <Tv className="w-4 h-4" />
-              <span>{t.allCategories}</span>
+            <span className="flex items-center gap-2.5 truncate">
+              <Tv className="w-5 h-5 shrink-0" />
+              <span className="truncate">{t.allCategories}</span>
             </span>
-            <span className="opacity-75">{liveStreams.length}</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ${
+                selectedCat === '__all__'
+                  ? 'bg-[#083344] text-white'
+                  : 'bg-[#0B1221] text-[#67E8F9]'
+              }`}
+            >
+              {liveStreams.length}
+            </span>
           </button>
 
           <button
             type="button"
             data-focusable="true"
             onClick={() => selectCategory('__fav__')}
-            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold ${
+            className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__fav__'
-                ? 'bg-cyan-500 text-slate-950'
-                : 'text-slate-200 hover:bg-white/5'
+                ? 'bg-[#06B6D4] border-[#22D3EE] text-[#030712]'
+                : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
             }`}
           >
-            <span className="flex items-center gap-2">
-              <Heart className="w-4 h-4 text-rose-400" />
-              <span>{t.favorites}</span>
+            <span className="flex items-center gap-2.5 truncate">
+              <Heart
+                className={`w-5 h-5 shrink-0 ${
+                  selectedCat === '__fav__' ? 'text-[#881337]' : 'text-[#FB7185]'
+                }`}
+              />
+              <span className="truncate">{t.favorites}</span>
             </span>
-            <span className="opacity-75">{favIds.size}</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ${
+                selectedCat === '__fav__'
+                  ? 'bg-[#083344] text-white'
+                  : 'bg-[#0B1221] text-[#FDA4AF]'
+              }`}
+            >
+              {favIds.size}
+            </span>
           </button>
 
           <button
             type="button"
             data-focusable="true"
             onClick={() => selectCategory('__history__')}
-            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold ${
+            className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
               selectedCat === '__history__'
-                ? 'bg-cyan-500 text-slate-950'
-                : 'text-slate-200 hover:bg-white/5'
+                ? 'bg-[#06B6D4] border-[#22D3EE] text-[#030712]'
+                : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
             }`}
           >
-            <span className="flex items-center gap-2">
-              <History className="w-4 h-4 text-indigo-400" />
-              <span>{t.history}</span>
+            <span className="flex items-center gap-2.5 truncate">
+              <History
+                className={`w-5 h-5 shrink-0 ${
+                  selectedCat === '__history__' ? 'text-[#030712]' : 'text-[#818CF8]'
+                }`}
+              />
+              <span className="truncate">{t.history}</span>
             </span>
-            <span className="opacity-75">{historyIds.length}</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ${
+                selectedCat === '__history__'
+                  ? 'bg-[#083344] text-white'
+                  : 'bg-[#0B1221] text-[#A5B4FC]'
+              }`}
+            >
+              {historyIds.length}
+            </span>
           </button>
 
-          <div className="border-t border-white/10 my-2" />
+          <div className="border-t border-[#2A3B5C] my-2" />
 
           {visibleCategories.map((cat) => {
-            const isLocked = parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
+            const isLocked =
+              parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
+            const active = selectedCat === cat.category_id;
             return (
               <button
                 key={cat.category_id}
                 type="button"
                 data-focusable="true"
                 onClick={() => selectCategory(cat.category_id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold ${
-                  selectedCat === cat.category_id
-                    ? 'bg-cyan-500 text-slate-950 font-bold'
-                    : 'text-slate-300 hover:bg-white/5'
+                className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
+                  active
+                    ? 'bg-[#06B6D4] border-[#22D3EE] text-[#030712]'
+                    : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
                 }`}
               >
-                <span className="truncate flex items-center gap-1.5">
-                  {isLocked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                <span className="truncate flex items-center gap-2">
+                  {isLocked && <Lock className="w-4 h-4 text-[#FBBF24] shrink-0" />}
                   <span className="truncate">{cat.category_name}</span>
                 </span>
-                <span className="opacity-70 shrink-0 ms-2">
+                <span
+                  className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ms-2 ${
+                    active ? 'bg-[#083344] text-white' : 'bg-[#0B1221] text-[#94A3B8]'
+                  }`}
+                >
                   {categoryCounts.get(cat.category_id) || 0}
                 </span>
               </button>
@@ -253,10 +290,10 @@ export const LiveTvScreen: React.FC = () => {
       </aside>
 
       {/* Main Channels + EPG Panel */}
-      <section className="lg:col-span-9 glass-card rounded-3xl p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
+      <section className="flex-1 min-w-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+            <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
             <input
               data-focusable="true"
               data-testid="live-channel-search"
@@ -264,31 +301,35 @@ export const LiveTvScreen: React.FC = () => {
               value={channelQuery}
               onChange={(e) => setChannelQuery(e.target.value)}
               placeholder={t.searchItems}
-              className="w-full rounded-xl bg-slate-900/90 border border-white/10 ps-9 pe-3 py-2.5 text-sm text-white placeholder:text-slate-500"
+              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] ps-10 pe-3 py-3 text-base text-white placeholder:text-[#94A3B8]"
             />
           </div>
 
-          <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-900/90 border border-white/10">
+          <div className="flex items-center gap-2 p-1.5 rounded-xl bg-[#0B1221] border border-[#2A3B5C]">
             <button
               type="button"
               data-focusable="true"
               onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
-                viewMode === 'list' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold ${
+                viewMode === 'list'
+                  ? 'bg-[#06B6D4] text-[#030712]'
+                  : 'bg-[#162033] text-white hover:bg-[#1E293B]'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <LayoutGrid className="w-4 h-4" />
               <span>{t.listView}</span>
             </button>
             <button
               type="button"
               data-focusable="true"
               onClick={() => setViewMode('epg')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
-                viewMode === 'epg' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold ${
+                viewMode === 'epg'
+                  ? 'bg-[#06B6D4] text-[#030712]'
+                  : 'bg-[#162033] text-white hover:bg-[#1E293B]'
               }`}
             >
-              <CalendarClock className="w-3.5 h-3.5" />
+              <CalendarClock className="w-4 h-4" />
               <span>{t.epgView}</span>
             </button>
           </div>
@@ -297,7 +338,7 @@ export const LiveTvScreen: React.FC = () => {
         {/* Virtualized Channel List */}
         <div ref={parentRef} className="flex-1 overflow-y-auto pe-1">
           {filteredChannels.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-slate-400 text-sm">
+            <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
               {t.noResults}
             </div>
           ) : (
@@ -335,18 +376,18 @@ export const LiveTvScreen: React.FC = () => {
                       left: 0,
                       width: '100%',
                       transform: `translateY(${vRow.start}px)`,
-                      paddingBottom: '8px',
+                      paddingBottom: '10px',
                     }}
                   >
-                    <div className="glass-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 hover:border-cyan-500/40">
+                    <div className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
                       <button
                         type="button"
                         data-focusable="true"
                         data-testid={`channel-item-${ch.stream_id}`}
                         onClick={() => playChannel(ch)}
-                        className="flex-1 flex items-center gap-3.5 text-start min-w-0 rounded-xl p-1"
+                        className="flex-1 flex items-center gap-4 text-start min-w-0 rounded-xl p-1 bg-[#131C31] text-white"
                       >
-                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-white/10">
+                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#0B1221] shrink-0 border border-[#2A3B5C]">
                           <ImageWithFallback
                             src={ch.stream_icon}
                             alt={ch.name}
@@ -357,53 +398,53 @@ export const LiveTvScreen: React.FC = () => {
 
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-white truncate">{ch.name}</span>
+                            <span className="text-lg font-bold text-white truncate">{ch.name}</span>
                           </div>
                           {currentTitle ? (
                             <div className="space-y-1">
-                              <div className="text-xs text-cyan-300 truncate">
+                              <div className="text-sm text-[#67E8F9] truncate font-semibold">
                                 {t.nowPlaying}: {currentTitle}
                               </div>
-                              <div className="w-full max-w-xs h-1 rounded-full bg-slate-800 overflow-hidden">
+                              <div className="w-full max-w-sm h-1.5 rounded-full bg-[#0B1221] overflow-hidden">
                                 <div
-                                  className="h-full bg-cyan-400"
+                                  className="h-full bg-[#06B6D4]"
                                   style={{ width: `${epgPct}%` }}
                                 />
                               </div>
                               {viewMode === 'epg' && nextTitle && (
-                                <div className="text-[11px] text-slate-400 truncate">
+                                <div className="text-xs text-[#CBD5E1] truncate">
                                   {t.upNext}: {nextTitle}
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <div className="text-xs text-slate-500">{t.noProgramInfo}</div>
+                            <div className="text-xs text-[#94A3B8]">{t.noProgramInfo}</div>
                           )}
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2.5 shrink-0">
                         <button
                           type="button"
                           data-focusable="true"
                           onClick={() => toggleFavorite('live', ch.stream_id)}
-                          className={`p-2 rounded-xl border ${
+                          className={`p-3 rounded-xl border ${
                             isFav
-                              ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
-                              : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+                              ? 'bg-[#4C0519] border-[#F43F5E] text-[#FDA4AF]'
+                              : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
                           }`}
                           aria-label={t.favorites}
                         >
-                          <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-400' : ''}`} />
+                          <Heart className={`w-5 h-5 ${isFav ? 'fill-[#FB7185]' : ''}`} />
                         </button>
                         <button
                           type="button"
                           data-focusable="true"
                           onClick={() => playChannel(ch)}
-                          className="p-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950"
+                          className="p-3 rounded-xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] border border-[#22D3EE]"
                           aria-label={t.play}
                         >
-                          <Play className="w-4 h-4 fill-slate-950" />
+                          <Play className="w-5 h-5 fill-[#030712]" />
                         </button>
                       </div>
                     </div>

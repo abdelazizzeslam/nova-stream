@@ -50,6 +50,14 @@ export const SeriesScreen: React.FC = () => {
     return new Set(list);
   }, [activeProfileId, favoritesByProfile]);
 
+  const categoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of series) {
+      map.set(item.category_id, (map.get(item.category_id) || 0) + 1);
+    }
+    return map;
+  }, [series]);
+
   const filteredSeries = useMemo(() => {
     let base = series;
     if (selectedCat === '__fav__') {
@@ -79,7 +87,7 @@ export const SeriesScreen: React.FC = () => {
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 310,
+    estimateSize: () => 315,
     overscan: 3,
   });
 
@@ -98,7 +106,7 @@ export const SeriesScreen: React.FC = () => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-[calc(100vh-120px)] min-h-[520px]">
+    <div className="flex flex-col lg:flex-row gap-5 h-[calc(100vh-120px)] min-h-[540px]">
       {pendingUnlockCat && (
         <PinModal
           mode="verify"
@@ -115,61 +123,82 @@ export const SeriesScreen: React.FC = () => {
         <SeriesDetailModal item={activeSeries} onClose={() => setActiveSeries(null)} />
       )}
 
-      {/* Categories */}
-      <aside className="lg:col-span-3 glass-card rounded-3xl p-4 overflow-y-auto space-y-1.5">
+      {/* Wide 10-Foot TV Categories Sidebar */}
+      <aside className="w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 overflow-y-auto space-y-2 max-h-[300px] lg:max-h-none">
         <button
           type="button"
           data-focusable="true"
           onClick={() => handleSelectCat('__all__')}
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold ${
+          className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
             selectedCat === '__all__'
-              ? 'bg-purple-500 text-white'
-              : 'text-slate-200 hover:bg-white/5'
+              ? 'bg-[#7C3AED] border-[#A78BFA] text-white'
+              : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
           }`}
         >
-          <span className="flex items-center gap-2">
-            <Clapperboard className="w-4 h-4" />
-            <span>{t.allCategories}</span>
+          <span className="flex items-center gap-2.5 truncate">
+            <Clapperboard className="w-5 h-5 shrink-0" />
+            <span className="truncate">{t.allCategories}</span>
           </span>
-          <span>{series.length}</span>
+          <span
+            className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ${
+              selectedCat === '__all__' ? 'bg-[#4C1D95] text-white' : 'bg-[#0B1221] text-[#C4B5FD]'
+            }`}
+          >
+            {series.length}
+          </span>
         </button>
 
         <button
           type="button"
           data-focusable="true"
           onClick={() => handleSelectCat('__fav__')}
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold ${
+          className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
             selectedCat === '__fav__'
-              ? 'bg-purple-500 text-white'
-              : 'text-slate-200 hover:bg-white/5'
+              ? 'bg-[#7C3AED] border-[#A78BFA] text-white'
+              : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
           }`}
         >
-          <span className="flex items-center gap-2">
-            <Heart className="w-4 h-4 text-rose-400" />
-            <span>{t.favorites}</span>
+          <span className="flex items-center gap-2.5 truncate">
+            <Heart className="w-5 h-5 text-[#FB7185] shrink-0" />
+            <span className="truncate">{t.favorites}</span>
           </span>
-          <span>{favIds.size}</span>
+          <span
+            className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ${
+              selectedCat === '__fav__' ? 'bg-[#4C1D95] text-white' : 'bg-[#0B1221] text-[#FDA4AF]'
+            }`}
+          >
+            {favIds.size}
+          </span>
         </button>
 
-        <div className="border-t border-white/10 my-2" />
+        <div className="border-t border-[#2A3B5C] my-2" />
 
         {seriesCategories.map((cat) => {
-          const isLocked = parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
+          const isLocked =
+            parentalPin && !parentalUnlocked && lockedCategoryIds.includes(cat.category_id);
+          const active = selectedCat === cat.category_id;
           return (
             <button
               key={cat.category_id}
               type="button"
               data-focusable="true"
               onClick={() => handleSelectCat(cat.category_id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold ${
-                selectedCat === cat.category_id
-                  ? 'bg-purple-500 text-white font-bold'
-                  : 'text-slate-300 hover:bg-white/5'
+              className={`w-full flex items-center justify-between px-4 py-3.5 rounded-xl border text-lg xl:text-xl font-bold transition ${
+                active
+                  ? 'bg-[#7C3AED] border-[#A78BFA] text-white'
+                  : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
               }`}
             >
-              <span className="flex items-center gap-1.5 truncate">
-                {isLocked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+              <span className="flex items-center gap-2 truncate">
+                {isLocked && <Lock className="w-4 h-4 text-[#FBBF24] shrink-0" />}
                 <span className="truncate">{cat.category_name}</span>
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-lg text-sm font-bold shrink-0 ms-2 ${
+                  active ? 'bg-[#4C1D95] text-white' : 'bg-[#0B1221] text-[#94A3B8]'
+                }`}
+              >
+                {categoryCounts.get(cat.category_id) || 0}
               </span>
             </button>
           );
@@ -177,22 +206,22 @@ export const SeriesScreen: React.FC = () => {
       </aside>
 
       {/* Series Grid */}
-      <section className="lg:col-span-9 glass-card rounded-3xl p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
+      <section className="flex-1 min-w-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+          <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
           <input
             data-focusable="true"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.searchItems}
-            className="w-full rounded-xl bg-slate-900/90 border border-white/10 ps-9 pe-3 py-2.5 text-sm text-white placeholder:text-slate-500"
+            className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] ps-10 pe-3 py-3 text-base text-white placeholder:text-[#94A3B8]"
           />
         </div>
 
         <div ref={parentRef} className="flex-1 overflow-y-auto pe-1">
           {filteredSeries.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-slate-400 text-sm">
+            <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
               {t.noResults}
             </div>
           ) : (
@@ -229,9 +258,9 @@ export const SeriesScreen: React.FC = () => {
                           data-focusable="true"
                           data-testid={`series-card-${item.series_id}`}
                           onClick={() => setActiveSeries(item)}
-                          className="glass-card rounded-2xl overflow-hidden text-start group flex flex-col"
+                          className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#8B5CF6] rounded-2xl overflow-hidden text-start group flex flex-col text-white"
                         >
-                          <div className="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
+                          <div className="relative aspect-[2/3] w-full bg-[#0B1221] overflow-hidden">
                             <ImageWithFallback
                               src={item.cover}
                               alt={item.name}
@@ -239,14 +268,14 @@ export const SeriesScreen: React.FC = () => {
                               className="w-full h-full object-cover group-hover:scale-105 transition"
                             />
                             {item.rating && (
-                              <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-black/75 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
-                                <Star className="w-3 h-3 fill-amber-400" />
+                              <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-[#030712] border border-[#2A3B5C] text-[#FCD34D] text-xs font-bold inline-flex items-center gap-1">
+                                <Star className="w-3 h-3 fill-[#FBBF24]" />
                                 {item.rating}
                               </span>
                             )}
                           </div>
                           <div className="p-3">
-                            <div className="text-xs sm:text-sm font-bold text-white truncate">
+                            <div className="text-sm sm:text-base font-bold text-white truncate">
                               {item.name}
                             </div>
                           </div>

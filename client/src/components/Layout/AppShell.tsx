@@ -74,9 +74,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#070B14] text-white flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 glass-card border-b border-white/[0.08] px-4 sm:px-8 py-3">
+      <header className="sticky top-0 z-40 bg-[#0B1221] border-b border-[#2A3B5C] px-4 sm:px-8 py-3">
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {activeScreen !== 'dashboard' && (
@@ -85,7 +85,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 data-focusable="true"
                 data-testid="btn-nav-back"
                 onClick={() => goBack()}
-                className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200"
+                className="p-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-white"
                 aria-label={t.back}
               >
                 <BackIcon className="w-5 h-5" />
@@ -96,18 +96,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               data-focusable="true"
               onClick={() => navigate('dashboard')}
-              className="flex items-center gap-2.5 rounded-xl px-1.5 py-1"
+              className="flex items-center gap-2.5 rounded-xl px-2 py-1 bg-[#0B1221] text-white"
             >
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 flex items-center justify-center shadow-md shadow-cyan-500/20">
-                <Play className="w-4 h-4 text-slate-950 fill-slate-950" />
+              <div className="w-9 h-9 rounded-xl bg-[#06B6D4] flex items-center justify-center">
+                <Play className="w-4 h-4 text-[#030712] fill-[#030712]" />
               </div>
-              <span className="text-lg sm:text-xl font-extrabold tracking-wide bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent">
+              <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white">
                 {t.appName}
               </span>
             </button>
 
-            <div className="hidden md:flex items-center gap-2 text-xs text-slate-400 border-s border-white/10 ps-3">
-              <span className="font-bold text-slate-200">{formattedClock}</span>
+            <div className="hidden md:flex items-center gap-2 text-xs text-[#CBD5E1] border-s border-[#2A3B5C] ps-3">
+              <span className="font-bold text-white">{formattedClock}</span>
               <span>•</span>
               <span>{formattedDate}</span>
             </div>
@@ -120,9 +120,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               data-focusable="true"
               data-testid="btn-global-search"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/10 text-xs sm:text-sm text-slate-300"
+              className="flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs sm:text-sm font-bold text-white"
             >
-              <Search className="w-4 h-4 text-cyan-400" />
+              <Search className="w-4 h-4 text-[#22D3EE]" />
               <span className="hidden sm:inline">{t.globalSearch}</span>
             </button>
 
@@ -133,10 +133,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               data-testid="btn-sync"
               disabled={isSyncing}
               onClick={() => void syncActiveProfile(true)}
-              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 disabled:opacity-60"
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white disabled:opacity-60"
               title={`${t.lastUpdated}: ${lastSyncStr}`}
             >
-              <RefreshCw className={`w-4 h-4 text-cyan-400 ${isSyncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 text-[#22D3EE] ${isSyncing ? 'animate-spin' : ''}`} />
               <span className="hidden lg:inline">
                 {isSyncing ? t.syncing : `${t.lastUpdated}: ${lastSyncStr}`}
               </span>
@@ -148,7 +148,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               data-focusable="true"
               data-testid="btn-switch-profile"
               onClick={() => navigate('onboarding')}
-              className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200"
+              className="p-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-white"
               title={t.switchProfile}
               aria-label={t.switchProfile}
             >
@@ -161,7 +161,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               data-focusable="true"
               data-testid="btn-settings"
               onClick={() => navigate('settings')}
-              className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200"
+              className="p-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-white"
               title={t.settings}
               aria-label={t.settings}
             >
@@ -175,16 +175,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {isSyncing && (
         <div
           data-testid="sync-progress-banner"
-          className="bg-cyan-500/10 border-b border-cyan-500/20 px-4 sm:px-8 py-2"
+          className="bg-[#083344] border-b border-[#06B6D4] px-4 sm:px-8 py-2"
         >
-          <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3 text-xs text-cyan-200 font-semibold">
+          <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3 text-xs text-white font-semibold">
             <div className="flex items-center gap-2">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#22D3EE]" />
               <span>{syncStageText}</span>
             </div>
-            <div className="w-28 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-28 h-1.5 rounded-full bg-[#0B1221] overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-all duration-300"
+                className="h-full bg-[#22D3EE] transition-all duration-300"
                 style={{
                   width:
                     syncStage === 'live'

@@ -22,6 +22,17 @@ export interface CatalogCacheEntry {
 const cacheKey = (profileId: string) => `nova_catalog_v1_${profileId}`;
 const memoryCache = new Map<string, CatalogCacheEntry>();
 
+export const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function shouldAutoSyncCatalog(
+  lastSyncedAt: number | null | undefined,
+  hasCache: boolean,
+  now = Date.now(),
+): boolean {
+  if (!hasCache || !lastSyncedAt || lastSyncedAt <= 0) return true;
+  return now - lastSyncedAt >= CATALOG_CACHE_TTL_MS;
+}
+
 function hasIndexedDb(): boolean {
   try {
     return typeof indexedDB !== 'undefined' && indexedDB !== null;

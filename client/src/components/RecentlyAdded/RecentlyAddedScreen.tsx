@@ -55,19 +55,21 @@ export const RecentlyAddedScreen: React.FC = () => {
 
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
-          <Sparkles className="w-6 h-6 text-amber-400" />
+          <Sparkles className="w-6 h-6 text-[#FBBF24]" />
           <h1 className="text-2xl font-extrabold text-white">{t.recentlyAdded}</h1>
         </div>
 
-        <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-900/90 border border-white/10">
+        <div className="flex items-center gap-2 p-1.5 rounded-xl bg-[#111827] border border-[#2A3B5C]">
           {(['all', 'vod', 'series'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               data-focusable="true"
               onClick={() => setFilter(tab)}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold ${
-                filter === tab ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              className={`px-4 py-2 rounded-lg text-sm font-bold ${
+                filter === tab
+                  ? 'bg-[#06B6D4] text-[#030712]'
+                  : 'bg-[#162033] text-white hover:bg-[#1E293B]'
               }`}
             >
               {tab === 'all' ? t.filterAll : tab === 'vod' ? t.filterMovies : t.filterSeries}
@@ -77,7 +79,7 @@ export const RecentlyAddedScreen: React.FC = () => {
       </div>
 
       {items.length === 0 ? (
-        <div className="glass-card rounded-3xl p-12 text-center text-slate-400 text-sm">
+        <div className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-12 text-center text-[#94A3B8] text-base font-semibold">
           {t.noResults}
         </div>
       ) : (
@@ -101,9 +103,9 @@ export const RecentlyAddedScreen: React.FC = () => {
                   if (isVod) setSelectedMovie(entry.data);
                   else setSelectedSeries(entry.data);
                 }}
-                className="glass-card rounded-2xl overflow-hidden text-start group flex flex-col"
+                className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl overflow-hidden text-start group flex flex-col text-white"
               >
-                <div className="relative aspect-[2/3] w-full bg-slate-900 overflow-hidden">
+                <div className="relative aspect-[2/3] w-full bg-[#0B1221] overflow-hidden">
                   <ImageWithFallback
                     src={poster}
                     alt={title}
@@ -111,24 +113,22 @@ export const RecentlyAddedScreen: React.FC = () => {
                     className="w-full h-full object-cover group-hover:scale-105 transition"
                   />
                   <span
-                    className={`absolute top-2 start-2 px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
-                      isVod
-                        ? 'bg-indigo-500/85 text-white'
-                        : 'bg-purple-500/85 text-white'
+                    className={`absolute top-2 start-2 px-2 py-0.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${
+                      isVod ? 'bg-[#4F46E5] text-white' : 'bg-[#7C3AED] text-white'
                     }`}
                   >
                     {isVod ? <Film className="w-3 h-3" /> : <Clapperboard className="w-3 h-3" />}
                     <span>{isVod ? t.filterMovies : t.filterSeries}</span>
                   </span>
                   {rating && (
-                    <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-black/75 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
-                      <Star className="w-3 h-3 fill-amber-400" />
+                    <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-[#030712] border border-[#2A3B5C] text-[#FCD34D] text-xs font-bold inline-flex items-center gap-1">
+                      <Star className="w-3 h-3 fill-[#FBBF24]" />
                       {rating}
                     </span>
                   )}
                 </div>
                 <div className="p-3">
-                  <div className="text-xs sm:text-sm font-bold text-white truncate">{title}</div>
+                  <div className="text-sm sm:text-base font-bold text-white truncate">{title}</div>
                 </div>
               </button>
             );
