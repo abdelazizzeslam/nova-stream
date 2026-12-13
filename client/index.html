@@ -16,6 +16,39 @@
   </head>
   <body class="bg-[#070B14] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
     <div id="root"></div>
+    <script>
+      (function () {
+        function showBootFallback(msg, detail) {
+          var root = document.getElementById('root');
+          if (!root || root.childNodes.length > 0) return;
+          var esc = function (s) {
+            return String(s || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+          };
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#070B14;color:#f1f5f9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;direction:rtl;">' +
+              '<div style="max-width:560px;width:100%;background:#0F172A;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:24px;">' +
+                '<h2 style="margin:0 0 8px 0;color:#22d3ee;font-size:20px;">NOVA STREAM — Boot Error</h2>' +
+                '<p style="margin:0 0 12px 0;font-size:14px;color:#cbd5e1;">تعذر تشغيل الواجهة على هذا المتصفح:</p>' +
+                '<pre style="white-space:pre-wrap;word-break:break-word;background:#020617;color:#fda4af;padding:12px;border-radius:10px;font-size:12px;direction:ltr;text-align:left;">' +
+                  esc(msg || 'Unknown error') + (detail ? '\n' + esc(detail) : '') +
+                '</pre>' +
+                '<button onclick="location.reload()" style="margin-top:14px;background:#06b6d4;color:#020617;border:0;padding:10px 18px;border-radius:10px;font-weight:bold;cursor:pointer;">إعادة المحاولة / Reload</button>' +
+              '</div>' +
+            '</div>';
+        }
+        window.onerror = function (message, source, lineno, colno) {
+          var loc = source ? (source + ':' + lineno + ':' + colno) : '';
+          showBootFallback(message, loc);
+        };
+        window.addEventListener('unhandledrejection', function (event) {
+          var reason = event && event.reason ? (event.reason.message || String(event.reason)) : 'Unhandled rejection';
+          showBootFallback(reason, '');
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

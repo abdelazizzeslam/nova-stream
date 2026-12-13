@@ -1,10 +1,15 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import legacy from '@vitejs/plugin-legacy';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   plugins: [
     react(),
+    legacy({
+      targets: ['chrome >= 53', 'safari >= 11'],
+      modernPolyfills: true,
+    }),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon-192.svg', 'icon-512.svg'],
@@ -49,6 +54,8 @@ export default defineConfig({
     },
   },
   build: {
+    target: 'es2015',
+    cssTarget: 'chrome61',
     outDir: 'dist',
     sourcemap: false,
   },

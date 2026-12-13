@@ -138,6 +138,40 @@ export type AppStore = PersistedState & RuntimeState & StoreActions;
 const emptyFavorites = (): ProfileFavorites => ({ live: [], vod: [], series: [] });
 
 let activeSyncToken = 0;
+const memoryStateStorage = new Map<string, string>();
+
+const safeStateStorage = {
+  getItem: (name: string): string | null => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem(name);
+      }
+    } catch {
+      // Restricted browser storage fallback
+    }
+    return memoryStateStorage.get(name) ?? null;
+  },
+  setItem: (name: string, value: string): void => {
+    memoryStateStorage.set(name, value);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(name, value);
+      }
+    } catch {
+      // Ignore quota/security errors on Smart TVs
+    }
+  },
+  removeItem: (name: string): void => {
+    memoryStateStorage.delete(name);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(name);
+      }
+    } catch {
+      // ignore
+    }
+  },
+};
 
 function applyDocumentDirection(lang: Language) {
   if (typeof document !== 'undefined') {
@@ -729,7 +763,7 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: 'nova-stream-store-v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeStateStorage),
       partialize: (state): PersistedState => ({
         profiles: state.profiles,
         activeProfileId: state.activeProfileId,

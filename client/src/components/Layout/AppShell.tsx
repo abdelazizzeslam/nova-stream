@@ -30,23 +30,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return () => window.clearInterval(id);
   }, []);
 
-  const formattedClock = new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(now);
+  const locale = lang === 'ar' ? 'ar-EG' : 'en-US';
+  let formattedClock = '';
+  let formattedDate = '';
+  try {
+    formattedClock = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(now);
+    formattedDate = new Intl.DateTimeFormat(locale, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    }).format(now);
+  } catch {
+    formattedClock = now.toLocaleTimeString();
+    formattedDate = now.toLocaleDateString();
+  }
 
-  const formattedDate = new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  }).format(now);
-
-  const lastSyncStr = lastSyncedAt
-    ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-US', {
+  let lastSyncStr: string = t.neverSynced;
+  if (lastSyncedAt) {
+    try {
+      lastSyncStr = new Intl.DateTimeFormat(locale, {
         hour: '2-digit',
         minute: '2-digit',
-      }).format(new Date(lastSyncedAt))
-    : t.neverSynced;
+      }).format(new Date(lastSyncedAt));
+    } catch {
+      lastSyncStr = new Date(lastSyncedAt).toLocaleTimeString();
+    }
+  }
 
   const syncStageText =
     syncStage === 'live'

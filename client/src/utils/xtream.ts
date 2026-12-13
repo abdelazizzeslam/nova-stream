@@ -145,11 +145,19 @@ export function decodeBase64Utf8(value: string | undefined | null): string {
   if (!value) return '';
   try {
     const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
+    if (typeof TextDecoder !== 'undefined') {
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
     }
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    return decodeURIComponent(
+      binary
+        .split('')
+        .map((c) => `%${(`00${c.charCodeAt(0).toString(16)}`).slice(-2)}`)
+        .join(''),
+    );
   } catch {
     return value;
   }
