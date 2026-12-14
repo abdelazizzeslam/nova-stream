@@ -1,11 +1,13 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Copy,
   Eye,
   EyeOff,
   Globe,
   Link2,
   Loader2,
+  Smartphone,
   Trash2,
   Tv,
   Users,
@@ -28,7 +30,20 @@ export const OnboardingScreen: React.FC = () => {
   const switchProfile = useAppStore((s) => s.switchProfile);
   const deleteProfile = useAppStore((s) => s.deleteProfile);
   const navigate = useAppStore((s) => s.navigate);
+  const deviceId = useAppStore((s) => s.deviceId);
+  const addToast = useAppStore((s) => s.addToast);
   const t = getTranslator(lang);
+
+  const handleCopyDeviceId = () => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        void navigator.clipboard.writeText(deviceId);
+      }
+      addToast(t.deviceIdCopied, 'success');
+    } catch {
+      // ignore clipboard errors on Smart TVs
+    }
+  };
 
   const [tab, setTab] = useState<'xtream' | 'm3u' | 'profiles'>('xtream');
   const [profileName, setProfileName] = useState('');
@@ -108,7 +123,7 @@ export const OnboardingScreen: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#070B14] text-white relative overflow-x-hidden flex flex-col justify-between p-4 sm:p-8">
       {/* Top Header */}
-      <header className="relative z-10 max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
+      <header className="relative z-10 max-w-6xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CinevaMark className="w-12 h-12 shrink-0" />
           <div>
@@ -117,7 +132,23 @@ export const OnboardingScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-focusable="true"
+            data-testid="onboarding-device-id"
+            onClick={handleCopyDeviceId}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F172A] border-2 border-[#06B6D4] text-xs font-bold text-white hover:bg-[#162033]"
+            title={t.deviceIdLabel}
+          >
+            <Smartphone className="w-4 h-4 text-[#22D3EE] shrink-0" />
+            <span className="text-[#CBD5E1]">{t.deviceIdLabel}:</span>
+            <span dir="ltr" className="font-mono font-extrabold tracking-wider text-[#67E8F9]">
+              {deviceId}
+            </span>
+            <Copy className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+          </button>
+
           {activeProfileId && (
             <button
               type="button"

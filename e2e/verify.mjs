@@ -524,10 +524,91 @@ async function run() {
     await mobilePage.getByTestId('btn-close-mobile-categories').click();
     await mobileContext.close();
 
+    // 14. Device ID visibility (Onboarding + Settings), Privacy Policy notice, /#/admin route, & AccessBlockedModal
+    const deviceContext = await browser.newContext({ viewport: { width: 1366, height: 820 } });
+    const devicePage = await deviceContext.newPage();
+    devicePage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[devicePage] ${msg.text()}`);
+    });
+    devicePage.on('pageerror', (err) => pageErrors.push(`[devicePage] ${String(err)}`));
+
+    await devicePage.goto(APP_URL, { waitUntil: 'networkidle' });
+    const onboardingDeviceBadge = await devicePage.getByTestId('onboarding-device-id').textContent();
+    const idMatch = onboardingDeviceBadge?.match(/CNV-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+    assert.ok(idMatch, `Onboarding must display CNV-XXXX-XXXX Device ID, got: ${onboardingDeviceBadge}`);
+    const generatedDeviceId = idMatch[0];
+
+    // Check Privacy Policy mentions anonymous Device ID
+    await devicePage.getByTestId('link-privacy').click();
+    await devicePage.getByTestId('legal-page-privacy').waitFor({ state: 'visible' });
+    const privacyContent = await devicePage.getByTestId('legal-page-privacy').textContent();
+    assert.ok(
+      privacyContent?.includes('Device ID') || privacyContent?.includes('معرّف جهاز'),
+      'Privacy Policy must mention anonymous Device ID notice',
+    );
+    await devicePage.getByTestId('btn-legal-back').click();
+
+    // Log in and verify Settings shows the exact same persistent Device ID
+    await devicePage.getByTestId('input-server-url').fill(MOCK_URL);
+    await devicePage.getByTestId('input-username').fill('demo');
+    await devicePage.getByTestId('input-password').fill('demo123');
+    await devicePage.getByTestId('btn-xtream-submit').click();
+    await devicePage.getByTestId('subscription-footer').waitFor({ state: 'visible', timeout: 15_000 });
+    await devicePage.getByTestId('btn-settings').click();
+    const settingsDeviceId = (await devicePage.getByTestId('settings-device-id').textContent())?.trim();
+    assert.equal(settingsDeviceId, generatedDeviceId, 'Settings must display the same persistent Device ID');
+
+    // Mock heartbeat returning allowed: false -> AccessBlockedModal appears, then recovers when re-allowed
+    let blockHeartbeat = true;
+    await devicePage.route('**/api/device/heartbeat', async (route) => {
+      if (blockHeartbeat) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            allowed: false,
+            status: 'blocked',
+            expires_at: null,
+            support_contact: 'Support: @cineva',
+          }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            allowed: true,
+            status: 'active',
+            expires_at: null,
+            support_contact: 'Support: @cineva',
+          }),
+        });
+      }
+    });
+
+    await devicePage.reload({ waitUntil: 'networkidle' });
+    await devicePage.getByTestId('access-blocked-modal').waitFor({ state: 'visible' });
+    assert.equal(
+      (await devicePage.getByTestId('blocked-device-id').textContent())?.trim(),
+      generatedDeviceId,
+      'AccessBlockedModal must display the Device ID',
+    );
+    const supportText = await devicePage.getByTestId('blocked-support-contact').textContent();
+    assert.ok(supportText?.includes('@cineva'), 'AccessBlockedModal must display support_contact');
+
+    blockHeartbeat = false;
+    await devicePage.getByTestId('btn-check-activation').click();
+    await devicePage.getByTestId('access-blocked-modal').waitFor({ state: 'hidden' });
+
+    // Verify /#/admin renders Admin Login cleanly
+    await devicePage.goto(`${APP_URL}/#/admin`, { waitUntil: 'networkidle' });
+    await devicePage.getByTestId('admin-login-screen').waitFor({ state: 'visible' });
+    await deviceContext.close();
+
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
 
-    console.log('E2E VERIFICATION PASSED: All 13 checks succeeded with 0 console/page errors.');
+    console.log('E2E VERIFICATION PASSED: All 14 checks succeeded with 0 console/page errors.');
   } catch (err) {
     console.error('E2E VERIFICATION FAILED:', err);
     console.error('--- Mock Xtream Logs ---\n', mockLogs);

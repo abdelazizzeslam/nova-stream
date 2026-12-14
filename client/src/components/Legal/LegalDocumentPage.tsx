@@ -27,6 +27,10 @@ const PRIVACY_SECTIONS = {
       title: '4. اتصالات الشبكة والتحكم في بياناتك',
       body: 'تُرسل طلبات التشغيل وجلب القوائم مباشرة إلى مزود البث الذي أدخلته بنفسك. يمكنك حذف جميع القوائم والذاكرة المؤقتة في أي وقت من خلال شاشة الإعدادات أو مسح بيانات التطبيق.',
     },
+    {
+      title: '5. معرّف الجهاز وإدارة التفعيل',
+      body: 'يُنشئ تطبيق CINEVA IPTV معرّف جهاز عشوائياً مجهول الهوية (Device ID) وقد يحفظ الاسم المستعار الاختياري للقائمة الذي يختاره المستخدم لغرض تفعيل الجهاز وإدارة التراخيص فقط، ولا يجمع أبداً روابط القوائم أو بيانات حسابات الاشتراك.',
+    },
   ],
   en: [
     {
@@ -44,6 +48,10 @@ const PRIVACY_SECTIONS = {
     {
       title: '4. Direct Connections & Full User Control',
       body: 'Playback and catalog requests connect only to the playlist server URL you explicitly configure. You can clear all cached catalogs and remove saved profiles anytime in Settings.',
+    },
+    {
+      title: '5. Anonymous Device ID & License Management',
+      body: 'CINEVA IPTV generates an anonymous random Device ID and stores an optional user-chosen playlist nickname solely for device activation and license management, and never collects playlist URLs or account credentials.',
     },
   ],
 };

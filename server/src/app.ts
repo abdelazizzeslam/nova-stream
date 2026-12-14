@@ -1,4 +1,4 @@
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,10 +14,28 @@ import {
   type PairingPayload,
 } from './pairing.js';
 import { getLanIpv4Addresses } from './network.js';
+import {
+  computeDeviceAccess,
+  createSupabaseDeviceStoreFromEnv,
+  normalizeAppVersion,
+  normalizeDeviceId,
+  normalizePlatform,
+  sanitizePlaylistLabel,
+  signAdminToken,
+  verifyAdminPassword,
+  verifyAdminToken,
+  type AppSettingsRecord,
+  type DefaultMode,
+  type DeviceRecord,
+  type DeviceStatus,
+  type DeviceStore,
+} from './devices.js';
 
 export interface ProxyAppOptions {
   clientDistPath?: string;
   port?: number;
+  deviceStore?: DeviceStore | null;
+  adminPassword?: string;
 }
 
 const DEFAULT_USER_AGENT =
@@ -103,6 +121,10 @@ function classifyFetchError(err: unknown): {
 export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   const app = express();
   const port = options.port ?? Number(process.env.PORT || 7860);
+  const deviceStore =
+    options.deviceStore !== undefined ? options.deviceStore : createSupabaseDeviceStoreFromEnv();
+  const adminPassword =
+    options.adminPassword !== undefined ? options.adminPassword : (process.env.ADMIN_PASSWORD || '');
 
   app.use(cors({ origin: '*', exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'] }));
   app.use(express.json({ limit: '1mb' }));
@@ -477,6 +499,334 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   app.post('/api/pair/:code/ack', (req, res) => {
     acknowledgePairingSession(req.params.code);
     res.json({ ok: true });
+  });
+
+  // Privacy-safe Device ID registration & licensing heartbeat
+  app.post('/api/device/heartbeat', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const deviceId = normalizeDeviceId(body.device_id);
+    if (!deviceId) {
+      res.status(400).json({ error: 'Invalid device_id', code: 'INVALID_DEVICE_ID' });
+      return;
+    }
+
+    const platform = normalizePlatform(body.platform);
+    const appVersion = normalizeAppVersion(body.app_version);
+    const playlistLabel = sanitizePlaylistLabel(body.playlist_label);
+
+    if (!deviceStore) {
+      res.json({
+        allowed: true,
+        status: 'active',
+        expires_at: null,
+        support_contact: '',
+      });
+      return;
+    }
+
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const [settings, existing] = await Promise.all([
+        deviceStore.getSettings(),
+        deviceStore.getDevice(deviceId),
+      ]);
+
+      let device: DeviceRecord | null = existing;
+
+      if (!device) {
+        let initialStatus: DeviceStatus = 'active';
+        let expiresAt: string | null = null;
+        if (settings.default_mode === 'trial') {
+          const days = Math.max(1, Number(settings.trial_days) || 7);
+          expiresAt = new Date(now.getTime() + days * 86_400_000).toISOString();
+        } else if (settings.default_mode === 'locked') {
+          initialStatus = 'pending';
+        }
+
+        const newRecord: DeviceRecord = {
+          device_id: deviceId,
+          platform,
+          app_version: appVersion,
+          playlist_label: playlistLabel,
+          status: initialStatus,
+          expires_at: expiresAt,
+          admin_note: null,
+          last_seen: nowIso,
+          created_at: nowIso,
+        };
+
+        try {
+          device = await deviceStore.insertDevice(newRecord);
+        } catch (insertErr) {
+          const code = (insertErr as { code?: string })?.code;
+          const retryExisting = await deviceStore.getDevice(deviceId);
+          if (retryExisting) {
+            const patch: Partial<DeviceRecord> = {
+              last_seen: nowIso,
+              platform,
+              app_version: appVersion,
+            };
+            if (playlistLabel) {
+              patch.playlist_label = playlistLabel;
+            }
+            device = (await deviceStore.updateDevice(deviceId, patch)) ?? retryExisting;
+          } else {
+            throw new Error(code ? `Device insert failed (${code})` : 'Device insert failed');
+          }
+        }
+      } else {
+        const patch: Partial<DeviceRecord> = {
+          last_seen: nowIso,
+          platform,
+          app_version: appVersion,
+        };
+        if (playlistLabel) {
+          patch.playlist_label = playlistLabel;
+        }
+        device = (await deviceStore.updateDevice(deviceId, patch)) ?? {
+          ...device,
+          ...patch,
+        };
+      }
+
+      const allowed = computeDeviceAccess(device, now);
+      res.json({
+        allowed,
+        status: device.status,
+        expires_at: device.expires_at ?? null,
+        support_contact: settings.support_contact || '',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Device Heartbeat] Fail-open on backend error for ${deviceId}: ${message}`);
+      res.json({
+        allowed: true,
+        status: 'active',
+        expires_at: null,
+        support_contact: '',
+      });
+    }
+  });
+
+  // Admin Login
+  app.post('/api/admin/login', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!adminPassword) {
+      res.status(503).json({ error: 'Admin password is not configured', code: 'ADMIN_UNCONFIGURED' });
+      return;
+    }
+    const password =
+      req.body && typeof req.body === 'object' && typeof (req.body as { password?: unknown }).password === 'string'
+        ? (req.body as { password: string }).password
+        : '';
+    if (!verifyAdminPassword(password, adminPassword)) {
+      res.status(401).json({ error: 'Invalid admin password', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const signed = signAdminToken(adminPassword);
+    res.json(signed);
+  });
+
+  const requireAdminAuth = (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!adminPassword) {
+      res.status(503).json({ error: 'Admin password is not configured', code: 'ADMIN_UNCONFIGURED' });
+      return;
+    }
+    const token = req.header('x-admin-token');
+    if (!verifyAdminToken(token, adminPassword)) {
+      res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+      return;
+    }
+    if (!deviceStore) {
+      res.status(503).json({ error: 'Supabase device store is not configured', code: 'DB_UNCONFIGURED' });
+      return;
+    }
+    next();
+  };
+
+  // Admin Overview
+  app.get('/api/admin/overview', requireAdminAuth, async (_req, res) => {
+    try {
+      const [settings, devices] = await Promise.all([
+        deviceStore!.getSettings(),
+        deviceStore!.listDevices(),
+      ]);
+      const sortedDevices = [...devices].sort(
+        (a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime(),
+      );
+      const now = new Date();
+      const onlineThresholdMs = now.getTime() - 5 * 60 * 1000;
+      let onlineNow = 0;
+      let activeCount = 0;
+      let blockedOrExpiredCount = 0;
+
+      for (const d of sortedDevices) {
+        const lastSeenMs = new Date(d.last_seen).getTime();
+        if (Number.isFinite(lastSeenMs) && lastSeenMs >= onlineThresholdMs) {
+          onlineNow++;
+        }
+        if (computeDeviceAccess(d, now)) {
+          activeCount++;
+        } else if (
+          d.status === 'blocked' ||
+          (d.status === 'active' && d.expires_at && new Date(d.expires_at).getTime() <= now.getTime())
+        ) {
+          blockedOrExpiredCount++;
+        }
+      }
+
+      res.json({
+        stats: {
+          total: sortedDevices.length,
+          online_now: onlineNow,
+          active: activeCount,
+          blocked_or_expired: blockedOrExpiredCount,
+        },
+        settings,
+        devices: sortedDevices,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Overview] Error: ${message}`);
+      res.status(500).json({ error: 'Failed to load admin overview', code: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // Admin Device Update
+  app.patch('/api/admin/devices/:device_id', requireAdminAuth, async (req, res) => {
+    const deviceId = normalizeDeviceId(req.params.device_id);
+    if (!deviceId) {
+      res.status(400).json({ error: 'Invalid device_id', code: 'INVALID_DEVICE_ID' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const patch: Partial<DeviceRecord> = {};
+
+    if ('status' in body) {
+      if (body.status !== 'active' && body.status !== 'blocked' && body.status !== 'pending') {
+        res.status(400).json({ error: 'Invalid status', code: 'BAD_REQUEST' });
+        return;
+      }
+      patch.status = body.status;
+    }
+
+    if ('admin_note' in body) {
+      if (body.admin_note === null) {
+        patch.admin_note = null;
+      } else if (typeof body.admin_note === 'string') {
+        const cleanedNote = body.admin_note.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 300);
+        patch.admin_note = cleanedNote || null;
+      } else {
+        res.status(400).json({ error: 'Invalid admin_note', code: 'BAD_REQUEST' });
+        return;
+      }
+    }
+
+    if ('expires_at' in body) {
+      if (body.expires_at === null || body.expires_at === '') {
+        patch.expires_at = null;
+      } else if (typeof body.expires_at === 'string') {
+        const parsed = new Date(body.expires_at);
+        if (Number.isNaN(parsed.getTime())) {
+          res.status(400).json({ error: 'Invalid expires_at timestamp', code: 'BAD_REQUEST' });
+          return;
+        }
+        patch.expires_at = parsed.toISOString();
+      } else {
+        res.status(400).json({ error: 'Invalid expires_at', code: 'BAD_REQUEST' });
+        return;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'No valid fields to update', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    try {
+      const updated = await deviceStore!.updateDevice(deviceId, patch);
+      if (!updated) {
+        res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+        return;
+      }
+      res.json({ device: updated });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Device Patch] Error for ${deviceId}: ${message}`);
+      res.status(500).json({ error: 'Failed to update device', code: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // Admin Device Delete
+  app.delete('/api/admin/devices/:device_id', requireAdminAuth, async (req, res) => {
+    const deviceId = normalizeDeviceId(req.params.device_id);
+    if (!deviceId) {
+      res.status(400).json({ error: 'Invalid device_id', code: 'INVALID_DEVICE_ID' });
+      return;
+    }
+    try {
+      const deleted = await deviceStore!.deleteDevice(deviceId);
+      if (!deleted) {
+        res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+        return;
+      }
+      res.json({ ok: true, device_id: deviceId });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Device Delete] Error for ${deviceId}: ${message}`);
+      res.status(500).json({ error: 'Failed to delete device', code: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // Admin Global Settings Update
+  app.patch('/api/admin/settings', requireAdminAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const patch: Partial<AppSettingsRecord> = {};
+
+    if ('default_mode' in body) {
+      if (body.default_mode !== 'open' && body.default_mode !== 'trial' && body.default_mode !== 'locked') {
+        res.status(400).json({ error: 'Invalid default_mode', code: 'BAD_REQUEST' });
+        return;
+      }
+      patch.default_mode = body.default_mode as DefaultMode;
+    }
+
+    if ('trial_days' in body) {
+      const n = Number(body.trial_days);
+      if (!Number.isFinite(n) || Math.round(n) < 1 || Math.round(n) > 3650) {
+        res.status(400).json({ error: 'trial_days must be between 1 and 3650', code: 'BAD_REQUEST' });
+        return;
+      }
+      patch.trial_days = Math.round(n);
+    }
+
+    if ('support_contact' in body) {
+      if (typeof body.support_contact !== 'string') {
+        res.status(400).json({ error: 'Invalid support_contact', code: 'BAD_REQUEST' });
+        return;
+      }
+      patch.support_contact = body.support_contact
+        .replace(/[\u0000-\u001F\u007F]/g, '')
+        .trim()
+        .slice(0, 200);
+    }
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'No valid settings fields provided', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    try {
+      const settings = await deviceStore!.updateSettings(patch);
+      res.json({ settings });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Settings Patch] Error: ${message}`);
+      res.status(500).json({ error: 'Failed to update settings', code: 'INTERNAL_ERROR' });
+    }
   });
 
   // Serve built frontend in production when present

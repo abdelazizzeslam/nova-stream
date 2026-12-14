@@ -45,6 +45,7 @@ export interface XtreamAuthResponse {
 export interface UserProfile {
   id: string;
   name: string;
+  customLabel?: string;
   type: PlaylistType;
   serverUrl?: string;
   username?: string;
@@ -54,6 +55,14 @@ export interface UserProfile {
   serverInfo?: XtreamServerInfo;
   createdAt: number;
   lastSyncedAt?: number;
+}
+
+export interface DeviceAccessState {
+  allowed: boolean;
+  status: 'active' | 'blocked' | 'pending';
+  expires_at: string | null;
+  support_contact: string;
+  checking: boolean;
 }
 
 export interface LiveCategory {

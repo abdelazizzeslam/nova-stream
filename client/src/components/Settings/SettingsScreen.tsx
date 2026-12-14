@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Copy,
   Download,
   FileText,
   Globe,
@@ -8,6 +9,7 @@ import {
   Shield,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -15,6 +17,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import type { AspectRatioMode, PlaybackMode } from '../../types/iptv';
 import { isDirectStandaloneApp, isWebOsApp } from '../../utils/platform';
+import { APP_VERSION, getDevicePlatformLabel } from '../../services/device';
 import { PinModal } from '../Common/PinModal';
 
 export const SettingsScreen: React.FC = () => {
@@ -42,7 +45,30 @@ export const SettingsScreen: React.FC = () => {
   const clearAllCache = useAppStore((s) => s.clearAllCache);
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
   const addToast = useAppStore((s) => s.addToast);
+  const deviceId = useAppStore((s) => s.deviceId);
+  const deviceAccess = useAppStore((s) => s.deviceAccess);
   const t = getTranslator(lang);
+  const platformLabel = getDevicePlatformLabel();
+
+  const handleCopyDeviceId = () => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        void navigator.clipboard.writeText(deviceId);
+      }
+      addToast(t.deviceIdCopied, 'success');
+    } catch {
+      // ignore clipboard errors on Smart TVs
+    }
+  };
+
+  const deviceStatusText =
+    deviceAccess.status === 'blocked'
+      ? t.deviceStatusBlocked
+      : deviceAccess.status === 'pending'
+        ? t.deviceStatusPending
+        : deviceAccess.expires_at
+          ? t.deviceStatusTrial
+          : t.deviceStatusActive;
 
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -88,6 +114,57 @@ export const SettingsScreen: React.FC = () => {
       )}
 
       <h1 className="text-2xl font-extrabold text-white">{t.settings}</h1>
+
+      {/* Device ID & Activation */}
+      <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[#22D3EE] font-bold text-sm">
+            <Smartphone className="w-4 h-4" />
+            <span>{t.deviceSectionTitle}</span>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-[#064E3B] border border-[#10B981] text-[#6EE7B7] text-xs font-bold">
+            {deviceStatusText}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B1221] border border-[#2A3B5C] rounded-2xl p-4">
+          <div className="space-y-1">
+            <div className="text-xs text-[#94A3B8] font-semibold">{t.deviceIdLabel}</div>
+            <div
+              dir="ltr"
+              data-testid="settings-device-id"
+              className="text-xl sm:text-2xl font-mono font-extrabold tracking-widest text-[#67E8F9] select-all"
+            >
+              {deviceId}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-focusable="true"
+            onClick={handleCopyDeviceId}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
+          >
+            <Copy className="w-4 h-4 text-[#22D3EE]" />
+            <span>{t.deviceIdLabel}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[#CBD5E1]">
+          <span>
+            <strong className="text-[#94A3B8]">{t.devicePlatformLabel}: </strong>
+            {platformLabel}
+          </span>
+          <span>
+            <strong className="text-[#94A3B8]">{t.deviceVersionLabel}: </strong>
+            v{APP_VERSION}
+          </span>
+          <span>
+            <strong className="text-[#94A3B8]">{t.deviceStatusLabel}: </strong>
+            {deviceStatusText}
+          </span>
+        </div>
+      </section>
 
       {/* Language */}
       <section className="bg-[#111827] border border-[#2A3B5C] rounded-3xl p-5 space-y-3">

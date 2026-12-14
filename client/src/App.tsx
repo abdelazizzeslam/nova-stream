@@ -3,11 +3,13 @@ import { useAppStore } from './store/useAppStore';
 import { useSpatialNavigation } from './hooks/useSpatialNavigation';
 import { ErrorBoundary } from './components/Common/ErrorBoundary';
 import { ExitConfirmModal } from './components/Common/ExitConfirmModal';
+import { AccessBlockedModal } from './components/Common/AccessBlockedModal';
 import { ToastContainer } from './components/Common/ToastContainer';
 import { AppShell } from './components/Layout/AppShell';
 import { OnboardingScreen } from './components/Onboarding/OnboardingScreen';
 import { PairSubmitPage } from './components/Onboarding/PairSubmitPage';
 import { LegalDocumentPage } from './components/Legal/LegalDocumentPage';
+import { AdminDashboard } from './components/Admin/AdminDashboard';
 import { DashboardScreen } from './components/Dashboard/DashboardScreen';
 import { LiveTvScreen } from './components/LiveTV/LiveTvScreen';
 import { MoviesScreen } from './components/VOD/MoviesScreen';
@@ -34,24 +36,34 @@ function extractLegalRoute(): 'privacy' | 'terms' | null {
   return null;
 }
 
+function extractAdminRoute(): boolean {
+  if (/^#\/admin\/?$/i.test(window.location.hash)) return true;
+  if (/^\/admin\/?$/i.test(window.location.pathname)) return true;
+  return false;
+}
+
 export const App: React.FC = () => {
   const activeScreen = useAppStore((s) => s.activeScreen);
   const activeProfileId = useAppStore((s) => s.activeProfileId);
   const language = useAppStore((s) => s.language);
   const hydrateActiveProfile = useAppStore((s) => s.hydrateActiveProfile);
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
+  const checkDeviceAccess = useAppStore((s) => s.checkDeviceAccess);
+  const deviceAccess = useAppStore((s) => s.deviceAccess);
   const goBack = useAppStore((s) => s.goBack);
 
   const [pairCode, setPairCode] = useState<string | null>(() => extractPairCode());
   const [legalRoute, setLegalRoute] = useState<'privacy' | 'terms' | null>(() =>
     extractLegalRoute(),
   );
+  const [adminRoute, setAdminRoute] = useState<boolean>(() => extractAdminRoute());
   const [exitModalOpen, setExitModalOpen] = useState(false);
 
   useEffect(() => {
     const onHashChange = () => {
       setPairCode(extractPairCode());
       setLegalRoute(extractLegalRoute());
+      setAdminRoute(extractAdminRoute());
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -70,6 +82,15 @@ export const App: React.FC = () => {
     });
   }, [hydrateActiveProfile, syncActiveProfile]);
 
+  useEffect(() => {
+    if (pairCode || adminRoute) return;
+    void checkDeviceAccess();
+    const timer = window.setInterval(() => {
+      void checkDeviceAccess();
+    }, 120_000);
+    return () => window.clearInterval(timer);
+  }, [pairCode, adminRoute, checkDeviceAccess]);
+
   const closeLegalRoute = useCallback(() => {
     if (window.location.hash) {
       window.location.hash = '';
@@ -80,6 +101,9 @@ export const App: React.FC = () => {
   }, []);
 
   const handleBack = useCallback(() => {
+    if (!deviceAccess.allowed && !legalRoute && !pairCode && !adminRoute) {
+      return;
+    }
     if (legalRoute) {
       closeLegalRoute();
       return;
@@ -99,10 +123,10 @@ export const App: React.FC = () => {
       return;
     }
     setExitModalOpen(true);
-  }, [legalRoute, closeLegalRoute, exitModalOpen, goBack]);
+  }, [deviceAccess.allowed, legalRoute, pairCode, adminRoute, closeLegalRoute, exitModalOpen, goBack]);
 
   useSpatialNavigation({
-    enabled: !pairCode,
+    enabled: !pairCode && !adminRoute,
     onBack: handleBack,
     screenKey: legalRoute ? `legal-${legalRoute}` : activeScreen,
   });
@@ -111,6 +135,14 @@ export const App: React.FC = () => {
     return (
       <ErrorBoundary>
         <PairSubmitPage code={pairCode} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (adminRoute) {
+    return (
+      <ErrorBoundary>
+        <AdminDashboard />
       </ErrorBoundary>
     );
   }
@@ -141,6 +173,7 @@ export const App: React.FC = () => {
       <GlobalSearchModal />
       <VideoPlayerOverlay />
       <ExitConfirmModal open={exitModalOpen} onCancel={() => setExitModalOpen(false)} />
+      <AccessBlockedModal />
       <ToastContainer />
     </ErrorBoundary>
   );

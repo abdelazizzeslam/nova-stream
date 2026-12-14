@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type {
   AppError,
   AspectRatioMode,
+  DeviceAccessState,
   Language,
   LiveCategory,
   LiveStream,
@@ -20,6 +21,12 @@ import type {
   VodStream,
   WatchProgressEntry,
 } from '../types/iptv';
+import {
+  getOrCreateDeviceId,
+  resolveDeviceApiBase,
+  sanitizePlaylistLabel,
+  sendDeviceHeartbeat,
+} from '../services/device';
 import {
   authenticateXtream,
   fetchLiveCategories,
@@ -87,6 +94,8 @@ interface RuntimeState {
   searchOpen: boolean;
   parentalUnlocked: boolean;
   toasts: ToastMessage[];
+  deviceId: string;
+  deviceAccess: DeviceAccessState;
 }
 
 interface StoreActions {
@@ -137,6 +146,7 @@ interface StoreActions {
   exportSettingsJson: () => string;
   importSettingsJson: (raw: string) => boolean;
   clearAllCache: () => Promise<void>;
+  checkDeviceAccess: (playlistLabelOverride?: string) => Promise<boolean>;
 }
 
 export type AppStore = PersistedState & RuntimeState & StoreActions;
@@ -228,6 +238,14 @@ export const useAppStore = create<AppStore>()(
       searchOpen: false,
       parentalUnlocked: false,
       toasts: [],
+      deviceId: getOrCreateDeviceId(),
+      deviceAccess: {
+        allowed: true,
+        status: 'active',
+        expires_at: null,
+        support_contact: '',
+        checking: false,
+      },
 
       setLanguage: (lang) => {
         applyDocumentDirection(lang);
@@ -305,9 +323,11 @@ export const useAppStore = create<AppStore>()(
             (p) => p.type === 'xtream' && p.serverUrl === cleanUrl && p.username === cleanUser,
           );
           const id = existing?.id || `xt-${Date.now().toString(36)}`;
+          const customLabel = sanitizePlaylistLabel(cleanName);
           const profile: UserProfile = {
             id,
             name: cleanName || cleanUser,
+            ...(customLabel ? { customLabel } : {}),
             type: 'xtream',
             serverUrl: cleanUrl,
             username: cleanUser,
@@ -339,6 +359,7 @@ export const useAppStore = create<AppStore>()(
             await get().hydrateActiveProfile();
           }
           void get().syncActiveProfile(false);
+          void get().checkDeviceAccess(customLabel);
           return { ok: true };
         } catch (err) {
           const classified = classifyXtreamError(err);
@@ -357,9 +378,12 @@ export const useAppStore = create<AppStore>()(
 
           const id = `m3u-${Date.now().toString(36)}`;
           const now = Date.now();
+          const cleanName = cleanCredential(name || '');
+          const customLabel = sanitizePlaylistLabel(cleanName);
           const profile: UserProfile = {
             id,
-            name: cleanCredential(name || '') || 'M3U Playlist',
+            name: cleanName || 'M3U Playlist',
+            ...(customLabel ? { customLabel } : {}),
             type: 'm3u',
             m3uUrl: cleanUrl,
             createdAt: now,
@@ -393,6 +417,7 @@ export const useAppStore = create<AppStore>()(
             syncError: null,
           }));
 
+          void get().checkDeviceAccess(customLabel);
           return { ok: true };
         } catch (err) {
           const classified = classifyXtreamError(err);
@@ -784,6 +809,38 @@ export const useAppStore = create<AppStore>()(
       clearAllCache: async () => {
         await clearAllCatalogCache();
         set({ epgByStreamId: {}, lastSyncedAt: null });
+      },
+
+      checkDeviceAccess: async (playlistLabelOverride) => {
+        const state = get();
+        const activeProfile = state.profiles.find((p) => p.id === state.activeProfileId);
+        const label = sanitizePlaylistLabel(
+          playlistLabelOverride !== undefined ? playlistLabelOverride : activeProfile?.customLabel,
+        );
+        const apiBase = resolveDeviceApiBase(state.pairingServerUrl, state.customProxyBase);
+
+        set((prev) => ({
+          deviceAccess: { ...prev.deviceAccess, checking: true },
+        }));
+
+        const result = await sendDeviceHeartbeat({
+          deviceId: state.deviceId,
+          playlistLabel: label,
+          apiBase,
+        });
+
+        set((prev) => ({
+          ...(result.allowed ? {} : { playerRequest: null }),
+          deviceAccess: {
+            allowed: result.allowed,
+            status: result.status,
+            expires_at: result.expires_at,
+            support_contact: result.support_contact || prev.deviceAccess.support_contact,
+            checking: false,
+          },
+        }));
+
+        return result.allowed;
       },
     }),
     {

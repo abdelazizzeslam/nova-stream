@@ -16,6 +16,7 @@ import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
 import { isWebOsApp } from '../utils/platform';
+import { generateDeviceId, sanitizePlaylistLabel } from '../services/device';
 
 describe('Xtream URL Sanitizer', () => {
   it('prepends http:// when omitted and strips trailing slashes', () => {
@@ -187,5 +188,23 @@ describe('LG webOS Runtime Detection', () => {
     expect(isWebOsApp({ location: { protocol: 'file:' } })).toBe(true);
     expect(isWebOsApp({ location: { protocol: 'http:' } })).toBe(false);
     expect(isWebOsApp({ location: { protocol: 'https:' } })).toBe(false);
+  });
+});
+
+describe('Privacy-Safe Device ID & Playlist Label Sanitizer', () => {
+  it('generates CNV-XXXX-XXXX IDs excluding confusing 0/O/1/I characters', () => {
+    for (let i = 0; i < 30; i++) {
+      const id = generateDeviceId();
+      expect(id).toMatch(/^CNV-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+      expect(id).not.toMatch(/[0O1I]/);
+    }
+  });
+
+  it('sanitizes playlist labels, enforces 60-char max, and rejects URLs/credentials', () => {
+    expect(sanitizePlaylistLabel('  \u200Fصالة   المنزل 4K\u200B  ')).toBe('صالة المنزل 4K');
+    expect(sanitizePlaylistLabel('X'.repeat(85))?.length).toBe(60);
+    expect(sanitizePlaylistLabel('http://secret.tv:8080/get.php')).toBeUndefined();
+    expect(sanitizePlaylistLabel('https://myhost.tv/player_api.php')).toBeUndefined();
+    expect(sanitizePlaylistLabel('   ')).toBeUndefined();
   });
 });
