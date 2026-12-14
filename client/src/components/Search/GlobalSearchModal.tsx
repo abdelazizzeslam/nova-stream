@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clapperboard, Film, Search, Tv, X } from 'lucide-react';
 import type { SeriesItem, VodStream } from '../../types/iptv';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { buildLiveStreamUrl } from '../../utils/xtream';
+import { ListScrollControls } from '../Common/ListScrollControls';
 import { MovieDetailModal } from '../VOD/MovieDetailModal';
 import { SeriesDetailModal } from '../Series/SeriesDetailModal';
 
@@ -24,6 +25,7 @@ export const GlobalSearchModal: React.FC = () => {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedMovie, setSelectedMovie] = useState<VodStream | null>(null);
   const [selectedSeries, setSelectedSeries] = useState<SeriesItem | null>(null);
+  const resultsScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 160);
@@ -87,7 +89,8 @@ export const GlobalSearchModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-5 pe-1">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={resultsScrollRef} className="flex-1 overflow-y-auto space-y-5 pe-1">
           {!debouncedQuery.trim() ? (
             <div className="text-center py-10 text-slate-400 text-sm">{t.searchPlaceholder}</div>
           ) : results.live.length === 0 &&
@@ -180,6 +183,12 @@ export const GlobalSearchModal: React.FC = () => {
               )}
             </>
           )}
+          </div>
+          <ListScrollControls
+            scrollRef={resultsScrollRef}
+            contentKey={results.live.length + results.vod.length + results.series.length}
+            testIdPrefix="search-results"
+          />
         </div>
       </div>
     </div>

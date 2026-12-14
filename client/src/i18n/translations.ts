@@ -84,7 +84,7 @@ export const translations = {
 
     // Dashboard
     liveTv: 'تلفزيون مباشر',
-    liveTvDesc: 'بث مباشر فائق السرعة مع دليل البرامج',
+    liveTvDesc: 'بث مباشر فائق السرعة',
     movies: 'أفلام',
     moviesDesc: 'مكتبة أفلام VOD بجودة عالية',
     series: 'مسلسلات',
@@ -270,6 +270,9 @@ export const translations = {
     adminMinutesAgo: 'د',
     adminHoursAgo: 'س',
     adminDaysAgo: 'ي',
+    removeFromContinueWatching: 'إزالة من متابعة المشاهدة',
+    scrollUp: 'تمرير للأعلى',
+    scrollDown: 'تمرير للأسفل',
   },
   en: {
     appName: 'CINEVA IPTV',
@@ -351,7 +354,7 @@ export const translations = {
     } satisfies Record<AppErrorCode, string>,
 
     liveTv: 'Live TV',
-    liveTvDesc: 'Low-latency live channels with EPG guide',
+    liveTvDesc: 'Ultra-fast live TV streaming',
     movies: 'Movies',
     moviesDesc: 'Full VOD movie library',
     series: 'Series',
@@ -533,6 +536,9 @@ export const translations = {
     adminMinutesAgo: 'm ago',
     adminHoursAgo: 'h ago',
     adminDaysAgo: 'd ago',
+    removeFromContinueWatching: 'Remove from Continue Watching',
+    scrollUp: 'Scroll Up',
+    scrollDown: 'Scroll Down',
   },
 } as const;
 

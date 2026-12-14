@@ -7,6 +7,7 @@ import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { sortRecentlyAdded } from '../../utils/xtream';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { ListScrollControls } from '../Common/ListScrollControls';
 import { MobileCategoryBar, type MobileCategoryOption } from '../Common/MobileCategoryBar';
 import { PinModal } from '../Common/PinModal';
 import { MovieDetailModal } from './MovieDetailModal';
@@ -92,6 +93,7 @@ export const MoviesScreen: React.FC = () => {
   ]);
 
   const rowCount = Math.ceil(filteredMovies.length / cols);
+  const catScrollRef = useRef<HTMLDivElement | null>(null);
   const parentRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: rowCount,
@@ -168,7 +170,9 @@ export const MoviesScreen: React.FC = () => {
       />
 
       {/* Wide 10-Foot TV Categories Sidebar (Desktop & Smart TV >= lg) */}
-      <aside className="hidden lg:block w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 px-5 overflow-y-auto space-y-2">
+      <aside className="hidden lg:flex w-full lg:w-80 xl:w-96 shrink-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 flex-col overflow-hidden">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={catScrollRef} className="flex-1 overflow-y-auto px-1 space-y-2">
         <button
           type="button"
           tabIndex={0}
@@ -263,6 +267,13 @@ export const MoviesScreen: React.FC = () => {
             </button>
           );
         })}
+          </div>
+          <ListScrollControls
+            scrollRef={catScrollRef}
+            contentKey={vodCategories.length}
+            testIdPrefix="movies-cats"
+          />
+        </div>
       </aside>
 
       {/* Grid */}
@@ -292,79 +303,86 @@ export const MoviesScreen: React.FC = () => {
           </select>
         </div>
 
-        <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
-          {filteredMovies.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
-              {t.noResults}
-            </div>
-          ) : (
-            <div
-              style={{
-                height: `${virtualizer.getTotalSize()}px`,
-                width: '100%',
-                position: 'relative',
-              }}
-            >
-              {virtualizer.getVirtualItems().map((vRow) => {
-                const start = vRow.index * cols;
-                const rowItems = filteredMovies.slice(start, start + cols);
-                return (
-                  <div
-                    key={vRow.index}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      transform: `translateY(${vRow.start}px)`,
-                    }}
-                    className="grid gap-4 pb-4"
-                  >
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
+            {filteredMovies.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
+                {t.noResults}
+              </div>
+            ) : (
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
+                {virtualizer.getVirtualItems().map((vRow) => {
+                  const start = vRow.index * cols;
+                  const rowItems = filteredMovies.slice(start, start + cols);
+                  return (
                     <div
-                      className="grid gap-4"
-                      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+                      key={vRow.index}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(${vRow.start}px)`,
+                      }}
+                      className="grid gap-4 pb-4"
                     >
-                      {rowItems.map((movie, colIdx) => (
-                        <button
-                          key={movie.stream_id}
-                          type="button"
-                          tabIndex={0}
-                          data-focusable="true"
-                          data-nav-group="content"
-                          data-nav-index={start + colIdx}
-                          data-nav-col={colIdx}
-                          data-nav-cols={cols}
-                          data-testid={`movie-card-${movie.stream_id}`}
-                          onClick={() => setActiveMovie(movie)}
-                          className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#6366F1] rounded-2xl overflow-hidden text-start group flex flex-col text-white"
-                        >
-                          <div className="relative aspect-[2/3] w-full bg-[#0B1221] overflow-hidden">
-                            <ImageWithFallback
-                              src={movie.stream_icon}
-                              alt={movie.name}
-                              kind="vod"
-                              className="w-full h-full object-cover group-hover:scale-105 transition"
-                            />
-                            {movie.rating && (
-                              <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-[#030712] border border-[#2A3B5C] text-[#FCD34D] text-xs font-bold inline-flex items-center gap-1">
-                                <Star className="w-3 h-3 fill-[#FBBF24]" />
-                                {movie.rating}
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-3">
-                            <div className="text-sm sm:text-base font-bold text-white truncate">
-                              {movie.name}
+                      <div
+                        className="grid gap-4"
+                        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+                      >
+                        {rowItems.map((movie, colIdx) => (
+                          <button
+                            key={movie.stream_id}
+                            type="button"
+                            tabIndex={0}
+                            data-focusable="true"
+                            data-nav-group="content"
+                            data-nav-index={start + colIdx}
+                            data-nav-col={colIdx}
+                            data-nav-cols={cols}
+                            data-testid={`movie-card-${movie.stream_id}`}
+                            onClick={() => setActiveMovie(movie)}
+                            className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#6366F1] rounded-2xl overflow-hidden text-start group flex flex-col text-white"
+                          >
+                            <div className="relative aspect-[2/3] w-full bg-[#0B1221] overflow-hidden">
+                              <ImageWithFallback
+                                src={movie.stream_icon}
+                                alt={movie.name}
+                                kind="vod"
+                                className="w-full h-full object-cover group-hover:scale-105 transition"
+                              />
+                              {movie.rating && (
+                                <span className="absolute top-2 end-2 px-2 py-0.5 rounded-lg bg-[#030712] border border-[#2A3B5C] text-[#FCD34D] text-xs font-bold inline-flex items-center gap-1">
+                                  <Star className="w-3 h-3 fill-[#FBBF24]" />
+                                  {movie.rating}
+                                </span>
+                              )}
                             </div>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="p-3">
+                              <div className="text-sm sm:text-base font-bold text-white truncate">
+                                {movie.name}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <ListScrollControls
+            scrollRef={parentRef}
+            contentKey={filteredMovies.length}
+            testIdPrefix="movies-grid"
+          />
         </div>
       </section>
     </div>

@@ -17,6 +17,7 @@ import { parseM3uPlaylist } from '../utils/m3uParser';
 import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
 import { isWebOsApp } from '../utils/platform';
 import { generateDeviceId, sanitizePlaylistLabel } from '../services/device';
+import { useAppStore } from '../store/useAppStore';
 
 describe('Xtream URL Sanitizer', () => {
   it('prepends http:// when omitted and strips trailing slashes', () => {
@@ -206,5 +207,49 @@ describe('Privacy-Safe Device ID & Playlist Label Sanitizer', () => {
     expect(sanitizePlaylistLabel('http://secret.tv:8080/get.php')).toBeUndefined();
     expect(sanitizePlaylistLabel('https://myhost.tv/player_api.php')).toBeUndefined();
     expect(sanitizePlaylistLabel('   ')).toBeUndefined();
+  });
+});
+
+describe('Continue Watching Progress Removal', () => {
+  it('removes a single Continue Watching entry via removeWatchProgress without affecting others', () => {
+    useAppStore.setState({
+      activeProfileId: 'prof-test-1',
+      watchProgressByProfile: {},
+    });
+
+    const store = useAppStore.getState();
+    store.saveWatchProgress({
+      key: 'vod:2003',
+      mediaType: 'vod',
+      itemId: '2003',
+      title: 'العاصفة الرقمية 2026',
+      streamUrl: 'http://example.com/2003.mp4',
+      position: 120,
+      duration: 600,
+      updatedAt: 1000,
+    });
+    store.saveWatchProgress({
+      key: 'series:3002:s1:e1',
+      mediaType: 'episode',
+      itemId: 'e1',
+      title: 'أفق المستقبل',
+      streamUrl: 'http://example.com/e1.mp4',
+      position: 240,
+      duration: 1200,
+      updatedAt: 2000,
+      seriesId: 3002,
+      seasonNum: '1',
+      episodeNum: 1,
+    });
+
+    expect(Object.keys(useAppStore.getState().watchProgressByProfile['prof-test-1'] || {})).toEqual([
+      'vod:2003',
+      'series:3002:s1:e1',
+    ]);
+
+    useAppStore.getState().removeWatchProgress('vod:2003');
+    const remaining = useAppStore.getState().watchProgressByProfile['prof-test-1'] || {};
+    expect(remaining['vod:2003']).toBeUndefined();
+    expect(remaining['series:3002:s1:e1']?.position).toBe(240);
   });
 });

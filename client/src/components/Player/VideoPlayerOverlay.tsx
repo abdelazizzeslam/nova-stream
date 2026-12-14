@@ -26,6 +26,7 @@ import {
   resolveInitialStreamRoute,
 } from '../../utils/xtream';
 import { isDirectStandaloneApp } from '../../utils/platform';
+import { ListScrollControls } from '../Common/ListScrollControls';
 import { StreamVideo, type TrackOption } from './StreamVideo';
 
 export const VideoPlayerOverlay: React.FC = () => {
@@ -45,6 +46,7 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const drawerScrollRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const trackCtrlRef = useRef<{
     setAudioTrack: (id: number) => void;
@@ -453,33 +455,39 @@ export const VideoPlayerOverlay: React.FC = () => {
 
       {/* Live Channel Zapping Drawer */}
       {drawerOpen && playerRequest.mediaType === 'live' && activeProfile && (
-        <div className="relative z-20 self-end mx-4 sm:mx-6 my-auto w-72 max-h-[60vh] overflow-y-auto glass-card-elevated rounded-2xl p-3 space-y-1.5">
-          {liveStreams.slice(0, 60).map((ch) => (
-            <button
-              key={ch.stream_id}
-              type="button"
-              data-focusable="true"
-              onClick={() => {
-                setDrawerOpen(false);
-                openPlayer({
-                  mediaType: 'live',
-                  id: String(ch.stream_id),
-                  liveStreamId: ch.stream_id,
-                  title: ch.name,
-                  poster: ch.stream_icon,
-                  rawUrl: buildLiveStreamUrl(activeProfile, ch.stream_id, 'm3u8', ch.direct_source),
-                  fallbackTsUrl: buildLiveStreamUrl(activeProfile, ch.stream_id, 'ts', ch.direct_source),
-                });
-              }}
-              className={`w-full text-start px-3 py-2 rounded-xl text-xs font-semibold truncate ${
-                ch.stream_id === playerRequest.liveStreamId
-                  ? 'bg-cyan-500 text-slate-950 font-bold'
-                  : 'text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              {ch.name}
-            </button>
-          ))}
+        <div className="relative z-20 self-end mx-4 sm:mx-6 my-auto w-72 h-[60vh] glass-card-elevated rounded-2xl flex flex-col overflow-hidden">
+          <div ref={drawerScrollRef} className="flex-1 overflow-y-auto p-3 space-y-1.5">
+            {liveStreams.slice(0, 60).map((ch) => (
+              <button
+                key={ch.stream_id}
+                type="button"
+                data-focusable="true"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  openPlayer({
+                    mediaType: 'live',
+                    id: String(ch.stream_id),
+                    liveStreamId: ch.stream_id,
+                    title: ch.name,
+                    poster: ch.stream_icon,
+                    rawUrl: buildLiveStreamUrl(activeProfile, ch.stream_id, 'm3u8', ch.direct_source),
+                    fallbackTsUrl: buildLiveStreamUrl(activeProfile, ch.stream_id, 'ts', ch.direct_source),
+                  });
+                }}
+                className={`w-full text-start px-3 py-2 rounded-xl text-xs font-semibold truncate ${
+                  ch.stream_id === playerRequest.liveStreamId
+                    ? 'bg-cyan-500 text-slate-950 font-bold'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                {ch.name}
+              </button>
+            ))}
+          </div>
+          <ListScrollControls
+            scrollRef={drawerScrollRef}
+            contentKey={Math.min(60, liveStreams.length)}
+          />
         </div>
       )}
 

@@ -130,6 +130,7 @@ interface StoreActions {
 
   toggleFavorite: (kind: keyof ProfileFavorites, id: number) => void;
   saveWatchProgress: (entry: WatchProgressEntry) => void;
+  removeWatchProgress: (key: string) => void;
   addLiveHistory: (streamId: number) => void;
   loadChannelEpg: (streamId: number) => Promise<ShortEpgItem[]>;
 
@@ -654,6 +655,22 @@ export const useAppStore = create<AppStore>()(
                 ...existingMap,
                 [entry.key]: entry,
               },
+            },
+          };
+        }),
+
+      removeWatchProgress: (key) =>
+        set((state) => {
+          const pid = state.activeProfileId;
+          if (!pid) return state;
+          const existingMap = state.watchProgressByProfile[pid];
+          if (!existingMap || !(key in existingMap)) return state;
+          const nextMap = { ...existingMap };
+          delete nextMap[key];
+          return {
+            watchProgressByProfile: {
+              ...state.watchProgressByProfile,
+              [pid]: nextMap,
             },
           };
         }),

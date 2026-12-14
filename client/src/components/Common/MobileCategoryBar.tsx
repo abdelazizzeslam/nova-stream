@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ListFilter, Lock, Search, X } from 'lucide-react';
 import { fuzzyMatch } from '../../utils/arabicSearch';
+import { ListScrollControls } from './ListScrollControls';
 
 export interface MobileCategoryOption {
   id: string;
@@ -28,6 +29,7 @@ export const MobileCategoryBar: React.FC<MobileCategoryBarProps> = ({
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const drawerScrollRef = useRef<HTMLDivElement | null>(null);
 
   const quickPills = useMemo(() => options.slice(0, 10), [options]);
   const filteredOptions = useMemo(
@@ -115,7 +117,8 @@ export const MobileCategoryBar: React.FC<MobileCategoryBarProps> = ({
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 pe-1">
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div ref={drawerScrollRef} className="flex-1 overflow-y-auto space-y-2 pe-1">
               {filteredOptions.map((opt) => {
                 const active = selectedId === opt.id;
                 return (
@@ -155,6 +158,11 @@ export const MobileCategoryBar: React.FC<MobileCategoryBarProps> = ({
                   </button>
                 );
               })}
+              </div>
+              <ListScrollControls
+                scrollRef={drawerScrollRef}
+                contentKey={`${drawerOpen}-${filteredOptions.length}`}
+              />
             </div>
           </div>
         </div>

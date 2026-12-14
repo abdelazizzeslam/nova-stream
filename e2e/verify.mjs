@@ -609,10 +609,97 @@ async function run() {
     await devicePage.getByTestId('admin-login-screen').waitFor({ state: 'visible' });
     await deviceContext.close();
 
+    // 15. UX Improvements: EPG removed from Dashboard & Live TV, Continue Watching (×) removal, and Up/Down Scroll Controls
+    assert.equal(
+      await page.getByTestId('quick-epg').count(),
+      0,
+      'EPG shortcut card must be removed from Dashboard',
+    );
+    const dashBodyText = await page.locator('main').textContent();
+    assert.ok(
+      !dashBodyText?.includes('دليل البرامج'),
+      'Dashboard must not display دليل البرامج',
+    );
+
+    // Seed Continue Watching entry in persisted store, reload, and test × removal without launching player
+    await page.evaluate(() => {
+      const raw = localStorage.getItem('nova-stream-store-v1');
+      const parsed = raw ? JSON.parse(raw) : { state: {}, version: 0 };
+      const pid = parsed.state?.activeProfileId;
+      if (!pid) throw new Error('Missing activeProfileId in store');
+      parsed.state.watchProgressByProfile = {
+        ...(parsed.state.watchProgressByProfile || {}),
+        [pid]: {
+          'vod:2003': {
+            key: 'vod:2003',
+            mediaType: 'vod',
+            itemId: '2003',
+            title: 'العاصفة الرقمية 2026',
+            streamUrl: 'http://127.0.0.1:3002/movie/demo/demo123/2003.mp4',
+            position: 120,
+            duration: 600,
+            updatedAt: Date.now(),
+          },
+        },
+      };
+      localStorage.setItem('nova-stream-store-v1', JSON.stringify(parsed));
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('continue-card-vod:2003').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-remove-continue-vod:2003').click();
+    await page.getByTestId('continue-card-vod:2003').waitFor({ state: 'hidden' });
+    assert.equal(
+      await page.getByTestId('video-player-overlay').count(),
+      0,
+      'Clicking × on Continue Watching card must not launch video player',
+    );
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('subscription-footer').waitFor({ state: 'visible' });
+    assert.equal(
+      await page.getByTestId('continue-card-vod:2003').count(),
+      0,
+      'Continue Watching removal must persist across reload',
+    );
+
+    // Live TV: verify EPG tabs & "no program info" removed, and test ▲ / ▼ Scroll Controls
+    await page.getByTestId('card-live-tv').click();
+    await page.getByTestId('channel-item-1001').waitFor({ state: 'visible' });
+    const liveSectionText = await page.locator('main').textContent();
+    assert.ok(!liveSectionText?.includes('دليل البرامج'), 'Live TV must not display دليل البرامج tab');
+    assert.ok(
+      !liveSectionText?.includes('لا تتوفر بيانات برنامج حالياً'),
+      'Live TV rows must not display no-program placeholder text',
+    );
+
+    const scrollUpBtn = page.getByTestId('live-channels-scroll-up');
+    const scrollDownBtn = page.getByTestId('live-channels-scroll-down');
+    await scrollDownBtn.waitFor({ state: 'visible' });
+    assert.equal(await scrollUpBtn.isDisabled(), true, 'Scroll Up button must be disabled at top');
+    assert.equal(await scrollDownBtn.isDisabled(), false, 'Scroll Down button must be enabled when overflowing');
+
+    await scrollDownBtn.click();
+    await page.waitForTimeout(350);
+    const scrolledTop = await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="live-channels-scroll-down"]');
+      const scrollEl = btn?.parentElement?.previousElementSibling;
+      return scrollEl ? scrollEl.scrollTop : 0;
+    });
+    assert.ok(scrolledTop > 50, `Expected channel list scrollTop > 50 after clicking Down, got ${scrolledTop}`);
+    assert.equal(await scrollUpBtn.isDisabled(), false, 'Scroll Up button must become enabled after scrolling down');
+
+    await scrollUpBtn.click();
+    await page.waitForTimeout(450);
+    const scrolledBackTop = await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="live-channels-scroll-down"]');
+      const scrollEl = btn?.parentElement?.previousElementSibling;
+      return scrollEl ? scrollEl.scrollTop : -1;
+    });
+    assert.ok(scrolledBackTop < scrolledTop, `Expected scrollTop to decrease after clicking Up (was ${scrolledTop}, now ${scrolledBackTop})`);
+
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
 
-    console.log('E2E VERIFICATION PASSED: All 14 checks succeeded with 0 console/page errors.');
+    console.log('E2E VERIFICATION PASSED: All 15 checks succeeded with 0 console/page errors.');
   } catch (err) {
     console.error('E2E VERIFICATION FAILED:', err);
     console.error('--- Mock Xtream Logs ---\n', mockLogs);

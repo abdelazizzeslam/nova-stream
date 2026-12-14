@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutGrid,
   Maximize2,
@@ -13,6 +13,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { buildLiveStreamUrl } from '../../utils/xtream';
+import { ListScrollControls } from '../Common/ListScrollControls';
 import { StreamVideo } from '../Player/StreamVideo';
 
 export const MultiScreenView: React.FC = () => {
@@ -30,6 +31,7 @@ export const MultiScreenView: React.FC = () => {
   const [focusedAudioSlot, setFocusedAudioSlot] = useState(0);
   const [pickerSlot, setPickerSlot] = useState<number | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
+  const pickerScrollRef = useRef<HTMLDivElement | null>(null);
 
   const profile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) || null,
@@ -257,21 +259,27 @@ export const MultiScreenView: React.FC = () => {
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-1.5 pe-1">
-              {filteredChannels.map((ch) => (
-                <button
-                  key={ch.stream_id}
-                  type="button"
-                  data-focusable="true"
-                  onClick={() => {
-                    setMultiScreenSlot(pickerSlot, ch.stream_id);
-                    setPickerSlot(null);
-                  }}
-                  className="w-full text-start px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-sm font-semibold text-white truncate"
-                >
-                  {ch.name}
-                </button>
-              ))}
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div ref={pickerScrollRef} className="flex-1 overflow-y-auto space-y-1.5 pe-1">
+                {filteredChannels.map((ch) => (
+                  <button
+                    key={ch.stream_id}
+                    type="button"
+                    data-focusable="true"
+                    onClick={() => {
+                      setMultiScreenSlot(pickerSlot, ch.stream_id);
+                      setPickerSlot(null);
+                    }}
+                    className="w-full text-start px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-sm font-semibold text-white truncate"
+                  >
+                    {ch.name}
+                  </button>
+                ))}
+              </div>
+              <ListScrollControls
+                scrollRef={pickerScrollRef}
+                contentKey={filteredChannels.length}
+              />
             </div>
           </div>
         </div>

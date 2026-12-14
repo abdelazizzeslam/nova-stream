@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Heart, Play, Star, X } from 'lucide-react';
 import type { SeriesEpisode, SeriesInfoResponse, SeriesItem } from '../../types/iptv';
 import { useAppStore } from '../../store/useAppStore';
@@ -6,6 +6,7 @@ import { getTranslator } from '../../i18n/translations';
 import { fetchSeriesInfo } from '../../services/api';
 import { buildSeriesEpisodeUrl } from '../../utils/xtream';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { ListScrollControls } from '../Common/ListScrollControls';
 
 interface SeriesDetailModalProps {
   item: SeriesItem;
@@ -25,6 +26,7 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
 
   const [details, setDetails] = useState<SeriesInfoResponse | null>(null);
   const [activeSeason, setActiveSeason] = useState<string>('1');
+  const episodesScrollRef = useRef<HTMLDivElement | null>(null);
 
   const profile = profiles.find((p) => p.id === activeProfileId) || null;
   const isFav = Boolean(
@@ -128,7 +130,8 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-4 overflow-y-auto">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={episodesScrollRef} className="flex-1 p-6 space-y-4 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl font-extrabold text-white">{item.name}</h2>
             <div className="flex items-center gap-2">
@@ -224,6 +227,12 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
               );
             })}
           </div>
+          </div>
+          <ListScrollControls
+            scrollRef={episodesScrollRef}
+            contentKey={`${activeSeason}-${episodes.length}`}
+            testIdPrefix="episodes-list"
+          />
         </div>
       </div>
     </div>

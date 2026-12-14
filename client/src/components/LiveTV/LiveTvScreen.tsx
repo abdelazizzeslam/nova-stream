@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  CalendarClock,
   Heart,
   History,
-  LayoutGrid,
   Lock,
   Play,
   Search,
@@ -13,8 +11,9 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
-import { buildLiveStreamUrl, decodeBase64Utf8 } from '../../utils/xtream';
+import { buildLiveStreamUrl } from '../../utils/xtream';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
+import { ListScrollControls } from '../Common/ListScrollControls';
 import { MobileCategoryBar, type MobileCategoryOption } from '../Common/MobileCategoryBar';
 import { PinModal } from '../Common/PinModal';
 
@@ -32,8 +31,6 @@ export const LiveTvScreen: React.FC = () => {
   const parentalPin = useAppStore((s) => s.parentalPin);
   const parentalUnlocked = useAppStore((s) => s.parentalUnlocked);
   const setParentalUnlocked = useAppStore((s) => s.setParentalUnlocked);
-  const epgByStreamId = useAppStore((s) => s.epgByStreamId);
-  const loadChannelEpg = useAppStore((s) => s.loadChannelEpg);
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
   const openPlayer = useAppStore((s) => s.openPlayer);
   const t = getTranslator(lang);
@@ -41,7 +38,6 @@ export const LiveTvScreen: React.FC = () => {
   const [selectedCat, setSelectedCat] = useState<string>('__all__');
   const [catQuery, setCatQuery] = useState('');
   const [channelQuery, setChannelQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'list' | 'epg'>('list');
   const [pendingUnlockCat, setPendingUnlockCat] = useState<string | null>(null);
 
   const activeProfile = useMemo(
@@ -100,20 +96,12 @@ export const LiveTvScreen: React.FC = () => {
     lockedCategoryIds,
   ]);
 
-  useEffect(() => {
-    const sample = filteredChannels.slice(0, viewMode === 'epg' ? 16 : 6);
-    for (const ch of sample) {
-      if (!epgByStreamId[ch.stream_id]) {
-        void loadChannelEpg(ch.stream_id);
-      }
-    }
-  }, [filteredChannels, viewMode, epgByStreamId, loadChannelEpg]);
-
+  const catScrollRef = useRef<HTMLDivElement | null>(null);
   const parentRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: filteredChannels.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => (viewMode === 'epg' ? 128 : 96),
+    estimateSize: () => 92,
     overscan: 8,
   });
 
@@ -140,8 +128,6 @@ export const LiveTvScreen: React.FC = () => {
       fallbackTsUrl: buildLiveStreamUrl(activeProfile, ch.stream_id, 'ts', ch.direct_source),
     });
   };
-
-  const nowSec = Math.floor(Date.now() / 1000);
 
   const mobileCategoryOptions: MobileCategoryOption[] = useMemo(
     () => [
@@ -208,7 +194,8 @@ export const LiveTvScreen: React.FC = () => {
           />
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-2 px-1.5 py-1">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={catScrollRef} className="flex-1 overflow-y-auto space-y-2 px-1.5 py-1">
           <button
             type="button"
             tabIndex={0}
@@ -345,178 +332,124 @@ export const LiveTvScreen: React.FC = () => {
               </button>
             );
           })}
+          </div>
+          <ListScrollControls
+            scrollRef={catScrollRef}
+            contentKey={visibleCategories.length}
+            testIdPrefix="live-cats"
+          />
         </div>
       </aside>
 
-      {/* Main Channels + EPG Panel */}
+      {/* Main Channels Panel */}
       <section className="flex-1 min-w-0 bg-[#111827] border border-[#2A3B5C] rounded-3xl p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
-            <input
-              data-focusable="true"
-              data-testid="live-channel-search"
-              type="text"
-              value={channelQuery}
-              onChange={(e) => setChannelQuery(e.target.value)}
-              placeholder={t.searchItems}
-              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] ps-10 pe-3 py-3 text-base text-white placeholder:text-[#94A3B8]"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 p-1.5 rounded-xl bg-[#0B1221] border border-[#2A3B5C]">
-            <button
-              type="button"
-              data-focusable="true"
-              onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold ${
-                viewMode === 'list'
-                  ? 'bg-[#06B6D4] text-[#030712]'
-                  : 'bg-[#162033] text-white hover:bg-[#1E293B]'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>{t.listView}</span>
-            </button>
-            <button
-              type="button"
-              data-focusable="true"
-              onClick={() => setViewMode('epg')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold ${
-                viewMode === 'epg'
-                  ? 'bg-[#06B6D4] text-[#030712]'
-                  : 'bg-[#162033] text-white hover:bg-[#1E293B]'
-              }`}
-            >
-              <CalendarClock className="w-4 h-4" />
-              <span>{t.epgView}</span>
-            </button>
-          </div>
+        <div className="relative">
+          <Search className="w-4 h-4 text-[#94A3B8] absolute top-1/2 -translate-y-1/2 start-3.5" />
+          <input
+            data-focusable="true"
+            data-testid="live-channel-search"
+            type="text"
+            value={channelQuery}
+            onChange={(e) => setChannelQuery(e.target.value)}
+            placeholder={t.searchItems}
+            className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] ps-10 pe-3 py-3 text-base text-white placeholder:text-[#94A3B8]"
+          />
         </div>
 
         {/* Virtualized Channel List */}
-        <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
-          {filteredChannels.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
-              {t.noResults}
-            </div>
-          ) : (
-            <div
-              style={{
-                height: `${virtualizer.getTotalSize()}px`,
-                width: '100%',
-                position: 'relative',
-              }}
-            >
-              {virtualizer.getVirtualItems().map((vRow) => {
-                const ch = filteredChannels[vRow.index];
-                const isFav = favIds.has(ch.stream_id);
-                const epgList = epgByStreamId[ch.stream_id] || [];
-                const currentProg = epgList[0];
-                const nextProg = epgList[1];
-                const currentTitle = currentProg ? decodeBase64Utf8(currentProg.title) : '';
-                const nextTitle = nextProg ? decodeBase64Utf8(nextProg.title) : '';
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={parentRef} className="flex-1 overflow-y-auto px-1.5 py-1">
+            {filteredChannels.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-[#94A3B8] text-base font-semibold">
+                {t.noResults}
+              </div>
+            ) : (
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  width: '100%',
+                  position: 'relative',
+                }}
+              >
+                {virtualizer.getVirtualItems().map((vRow) => {
+                  const ch = filteredChannels[vRow.index];
+                  const isFav = favIds.has(ch.stream_id);
 
-                let epgPct = 0;
-                if (currentProg) {
-                  const s = Number(currentProg.start_timestamp);
-                  const e = Number(currentProg.stop_timestamp);
-                  if (e > s) {
-                    epgPct = Math.max(0, Math.min(100, Math.round(((nowSec - s) / (e - s)) * 100)));
-                  }
-                }
-
-                return (
-                  <div
-                    key={ch.stream_id}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      transform: `translateY(${vRow.start}px)`,
-                      paddingBottom: '10px',
-                    }}
-                  >
-                    <div className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        tabIndex={0}
-                        data-focusable="true"
-                        data-nav-group="content"
-                        data-nav-index={vRow.index}
-                        data-nav-col={0}
-                        data-nav-cols={1}
-                        data-testid={`channel-item-${ch.stream_id}`}
-                        onClick={() => playChannel(ch)}
-                        className="flex-1 flex items-center gap-4 text-start min-w-0 rounded-xl p-1 bg-[#131C31] text-white"
-                      >
-                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#0B1221] shrink-0 border border-[#2A3B5C]">
-                          <ImageWithFallback
-                            src={ch.stream_icon}
-                            alt={ch.name}
-                            kind="live"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg font-bold text-white truncate">{ch.name}</span>
-                          </div>
-                          {currentTitle ? (
-                            <div className="space-y-1">
-                              <div className="text-sm text-[#67E8F9] truncate font-semibold">
-                                {t.nowPlaying}: {currentTitle}
-                              </div>
-                              <div className="w-full max-w-sm h-1.5 rounded-full bg-[#0B1221] overflow-hidden">
-                                <div
-                                  className="h-full bg-[#06B6D4]"
-                                  style={{ width: `${epgPct}%` }}
-                                />
-                              </div>
-                              {viewMode === 'epg' && nextTitle && (
-                                <div className="text-xs text-[#CBD5E1] truncate">
-                                  {t.upNext}: {nextTitle}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="text-xs text-[#94A3B8]">{t.noProgramInfo}</div>
-                          )}
-                        </div>
-                      </button>
-
-                      <div className="flex items-center gap-2.5 shrink-0">
+                  return (
+                    <div
+                      key={ch.stream_id}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        transform: `translateY(${vRow.start}px)`,
+                        paddingBottom: '10px',
+                      }}
+                    >
+                      <div className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
                         <button
                           type="button"
+                          tabIndex={0}
                           data-focusable="true"
-                          onClick={() => toggleFavorite('live', ch.stream_id)}
-                          className={`p-3 rounded-xl border ${
-                            isFav
-                              ? 'bg-[#4C0519] border-[#F43F5E] text-[#FDA4AF]'
-                              : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
-                          }`}
-                          aria-label={t.favorites}
-                        >
-                          <Heart className={`w-5 h-5 ${isFav ? 'fill-[#FB7185]' : ''}`} />
-                        </button>
-                        <button
-                          type="button"
-                          data-focusable="true"
+                          data-nav-group="content"
+                          data-nav-index={vRow.index}
+                          data-nav-col={0}
+                          data-nav-cols={1}
+                          data-testid={`channel-item-${ch.stream_id}`}
                           onClick={() => playChannel(ch)}
-                          className="p-3 rounded-xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] border border-[#22D3EE]"
-                          aria-label={t.play}
+                          className="flex-1 flex items-center gap-4 text-start min-w-0 rounded-xl p-1 bg-[#131C31] text-white"
                         >
-                          <Play className="w-5 h-5 fill-[#030712]" />
+                          <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#0B1221] shrink-0 border border-[#2A3B5C]">
+                            <ImageWithFallback
+                              src={ch.stream_icon}
+                              alt={ch.name}
+                              kind="live"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="text-lg font-bold text-white truncate">{ch.name}</div>
+                          </div>
                         </button>
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            onClick={() => toggleFavorite('live', ch.stream_id)}
+                            className={`p-3 rounded-xl border ${
+                              isFav
+                                ? 'bg-[#4C0519] border-[#F43F5E] text-[#FDA4AF]'
+                                : 'bg-[#162033] border-[#2A3B5C] text-white hover:bg-[#1E293B]'
+                            }`}
+                            aria-label={t.favorites}
+                          >
+                            <Heart className={`w-5 h-5 ${isFav ? 'fill-[#FB7185]' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            data-focusable="true"
+                            onClick={() => playChannel(ch)}
+                            className="p-3 rounded-xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] border border-[#22D3EE]"
+                            aria-label={t.play}
+                          >
+                            <Play className="w-5 h-5 fill-[#030712]" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <ListScrollControls
+            scrollRef={parentRef}
+            contentKey={filteredChannels.length}
+            testIdPrefix="live-channels"
+          />
         </div>
       </section>
     </div>

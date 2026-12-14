@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import {
-  CalendarClock,
   Clapperboard,
   Film,
   LayoutGrid,
@@ -10,6 +9,7 @@ import {
   Smartphone,
   Sparkles,
   Tv,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
@@ -34,6 +34,7 @@ export const DashboardScreen: React.FC = () => {
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
   const navigate = useAppStore((s) => s.navigate);
   const openPlayer = useAppStore((s) => s.openPlayer);
+  const removeWatchProgress = useAppStore((s) => s.removeWatchProgress);
   const deviceId = useAppStore((s) => s.deviceId);
   const t = getTranslator(lang);
 
@@ -173,7 +174,7 @@ export const DashboardScreen: React.FC = () => {
       </section>
 
       {/* Quick-Access Row */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <button
           type="button"
           data-focusable="true"
@@ -205,22 +206,6 @@ export const DashboardScreen: React.FC = () => {
           <div className="min-w-0">
             <div className="font-bold text-base text-white truncate">{t.multiScreen}</div>
             <div className="text-xs text-[#CBD5E1] truncate">2x / 4x</div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          data-focusable="true"
-          data-testid="quick-epg"
-          onClick={() => navigate('live')}
-          className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl p-4 flex items-center gap-3.5 text-start text-white"
-        >
-          <div className="w-11 h-11 rounded-xl bg-[#083344] border border-[#06B6D4] flex items-center justify-center text-[#67E8F9] shrink-0">
-            <CalendarClock className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="font-bold text-base text-white truncate">{t.epgGuide}</div>
-            <div className="text-xs text-[#CBD5E1] truncate">{t.liveTv}</div>
           </div>
         </button>
 
@@ -277,43 +262,70 @@ export const DashboardScreen: React.FC = () => {
                   ? buildVodStreamUrl(profile, Number(item.itemId), item.containerExtension)
                   : '');
               return (
-                <button
+                <div
                   key={item.key}
-                  type="button"
-                  data-focusable="true"
-                  onClick={() =>
-                    openPlayer({
-                      mediaType: item.mediaType,
-                      id: item.itemId,
-                      title: item.title,
-                      subtitle: item.subtitle,
-                      poster: item.poster,
-                      rawUrl,
-                      resumePosition: item.position,
-                      seriesId: item.seriesId,
-                      seasonNum: item.seasonNum,
-                      episodeNum: item.episodeNum,
-                    })
-                  }
-                  className="bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl overflow-hidden text-start group text-white"
+                  data-testid={`continue-card-${item.key}`}
+                  className="relative bg-[#131C31] border border-[#2A3B5C] hover:border-[#06B6D4] rounded-2xl overflow-hidden group text-white"
                 >
-                  <div className="relative aspect-[16/10] bg-[#0B1221]">
-                    <ImageWithFallback
-                      src={item.poster}
-                      alt={item.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition"
-                    />
-                    <div className="absolute bottom-0 inset-x-0 h-1.5 bg-[#1E293B]">
-                      <div className="h-full bg-[#22D3EE]" style={{ width: `${pct}%` }} />
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    data-testid={`continue-play-${item.key}`}
+                    onClick={() =>
+                      openPlayer({
+                        mediaType: item.mediaType,
+                        id: item.itemId,
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        poster: item.poster,
+                        rawUrl,
+                        resumePosition: item.position,
+                        seriesId: item.seriesId,
+                        seasonNum: item.seasonNum,
+                        episodeNum: item.episodeNum,
+                      })
+                    }
+                    className="w-full text-start block"
+                  >
+                    <div className="relative aspect-[16/10] bg-[#0B1221]">
+                      <ImageWithFallback
+                        src={item.poster}
+                        alt={item.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <div className="absolute bottom-0 inset-x-0 h-1.5 bg-[#1E293B]">
+                        <div className="h-full bg-[#22D3EE]" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                  </div>
-                  <div className="p-3 space-y-0.5">
-                    <div className="text-sm font-bold text-white truncate">{item.title}</div>
-                    <div className="text-xs text-[#67E8F9]">
-                      {t.resumeFrom} {formatDurationSeconds(item.position)}
+                    <div className="p-3 space-y-0.5">
+                      <div className="text-sm font-bold text-white truncate">{item.title}</div>
+                      <div className="text-xs text-[#67E8F9]">
+                        {t.resumeFrom} {formatDurationSeconds(item.position)}
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    data-testid={`btn-remove-continue-${item.key}`}
+                    aria-label={t.removeFromContinueWatching}
+                    title={t.removeFromContinueWatching}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeWatchProgress(item.key);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation();
+                      }
+                    }}
+                    className="absolute top-2 end-2 z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#070B14] hover:bg-[#E11D48] border border-[#2A3B5C] hover:border-[#FB7185] text-white flex items-center justify-center shadow-lg"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               );
             })}
           </div>
