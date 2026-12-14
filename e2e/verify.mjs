@@ -548,12 +548,16 @@ async function run() {
     );
     await devicePage.getByTestId('btn-legal-back').click();
 
-    // Log in and verify Settings shows the exact same persistent Device ID
+    // Log in and verify Dashboard footer & Settings show the exact same persistent Device ID
     await devicePage.getByTestId('input-server-url').fill(MOCK_URL);
     await devicePage.getByTestId('input-username').fill('demo');
     await devicePage.getByTestId('input-password').fill('demo123');
     await devicePage.getByTestId('btn-xtream-submit').click();
     await devicePage.getByTestId('subscription-footer').waitFor({ state: 'visible', timeout: 15_000 });
+    const dashboardDeviceId = (await devicePage.getByTestId('dashboard-device-id').textContent())?.trim();
+    const dashboardDeviceDir = await devicePage.getByTestId('dashboard-device-id').getAttribute('dir');
+    assert.equal(dashboardDeviceId, generatedDeviceId, 'Dashboard footer must display the same persistent Device ID');
+    assert.equal(dashboardDeviceDir, 'ltr', 'Dashboard Device ID code must use dir="ltr"');
     await devicePage.getByTestId('btn-settings').click();
     const settingsDeviceId = (await devicePage.getByTestId('settings-device-id').textContent())?.trim();
     assert.equal(settingsDeviceId, generatedDeviceId, 'Settings must display the same persistent Device ID');

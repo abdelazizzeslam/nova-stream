@@ -7,6 +7,7 @@ import {
   PlayCircle,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Tv,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ export const DashboardScreen: React.FC = () => {
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
   const navigate = useAppStore((s) => s.navigate);
   const openPlayer = useAppStore((s) => s.openPlayer);
+  const deviceId = useAppStore((s) => s.deviceId);
   const t = getTranslator(lang);
 
   const profile = useMemo(
@@ -349,24 +351,37 @@ export const DashboardScreen: React.FC = () => {
             )}
           </div>
 
-          {profile.type === 'xtream' && (
-            <div className="flex flex-wrap items-center gap-5 text-xs text-[#E2E8F0]">
-              <div>
-                <span className="text-[#94A3B8]">{t.expiresAt}: </span>
-                <span data-testid="subscription-expiry" className="font-bold text-white">
-                  {formatExpiryDate(profile.userInfo?.exp_date, lang)}
-                </span>
-              </div>
-              {profile.userInfo?.max_connections && (
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs text-[#E2E8F0]">
+            {profile.type === 'xtream' && (
+              <>
                 <div>
-                  <span className="text-[#94A3B8]">{t.maxConnections}: </span>
-                  <span className="font-bold text-[#67E8F9]">
-                    {profile.userInfo.max_connections}
+                  <span className="text-[#94A3B8]">{t.expiresAt}: </span>
+                  <span data-testid="subscription-expiry" className="font-bold text-white">
+                    {formatExpiryDate(profile.userInfo?.exp_date, lang)}
                   </span>
                 </div>
-              )}
+                {profile.userInfo?.max_connections && (
+                  <div>
+                    <span className="text-[#94A3B8]">{t.maxConnections}: </span>
+                    <span className="font-bold text-[#67E8F9]">
+                      {profile.userInfo.max_connections}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0B1221] border border-[#2A3B5C]">
+              <Smartphone className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+              <span className="text-[#94A3B8]">{t.deviceIdLabel}:</span>
+              <span
+                dir="ltr"
+                data-testid="dashboard-device-id"
+                className="font-mono font-bold tracking-wider text-[#67E8F9] select-all"
+              >
+                {deviceId}
+              </span>
             </div>
-          )}
+          </div>
         </section>
       )}
     </div>
