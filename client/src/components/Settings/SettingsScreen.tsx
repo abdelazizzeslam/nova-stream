@@ -101,7 +101,7 @@ export const SettingsScreen: React.FC = () => {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-10">
+    <div className="max-w-4xl mx-auto tv-full-width space-y-6 pb-10">
       {pinModalOpen && (
         <PinModal
           mode="set"
@@ -141,7 +141,9 @@ export const SettingsScreen: React.FC = () => {
 
           <button
             type="button"
+            tabIndex={0}
             data-focusable="true"
+            data-auto-focus="true"
             onClick={handleCopyDeviceId}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
           >
@@ -209,7 +211,7 @@ export const SettingsScreen: React.FC = () => {
             <Sliders className="w-4 h-4" />
             <span>{t.playbackSettings}</span>
           </div>
-          {isDirectStandaloneApp() && (
+          {(isDirectStandaloneApp() || isWebOsApp()) && (
             <span className="px-3 py-1 rounded-full bg-[#064E3B] border border-[#10B981] text-[#6EE7B7] text-[11px] font-bold">
               {isWebOsApp() ? t.webOsStandaloneBadge : t.nativeStandaloneBadge}
             </span>
@@ -275,28 +277,55 @@ export const SettingsScreen: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
           <div>
-            <label className="block text-xs text-[#E2E8F0] mb-1">{t.aspectRatio}</label>
-            <select
-              data-focusable="true"
-              value={defaultAspectRatio}
-              onChange={(e) => setDefaultAspectRatio(e.target.value as AspectRatioMode)}
-              className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-3.5 py-2.5 text-sm text-white"
-            >
-              <option value="fit">{t.aspectFit}</option>
-              <option value="fill">{t.aspectFill}</option>
-              <option value="16:9">{t.aspect169}</option>
-            </select>
+            <label className="block text-xs text-[#E2E8F0] mb-1.5">{t.aspectRatio}</label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'fit', label: t.aspectFit },
+                  { id: 'fill', label: t.aspectFill },
+                  { id: '16:9', label: t.aspect169 },
+                ] as Array<{ id: AspectRatioMode; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  data-testid={`btn-aspect-${opt.id}`}
+                  onClick={() => setDefaultAspectRatio(opt.id)}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border ${
+                    defaultAspectRatio === opt.id
+                      ? 'bg-[#06B6D4] text-[#030712] border-[#22D3EE]'
+                      : 'bg-[#162033] text-white border-[#2A3B5C] hover:bg-[#1E293B]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <label className="flex items-center justify-between gap-3 pt-4 cursor-pointer">
-            <span className="text-sm font-semibold text-white">{t.autoPlayNextLabel}</span>
-            <input
-              type="checkbox"
-              checked={autoPlayNextEpisode}
-              onChange={(e) => setAutoPlayNextEpisode(e.target.checked)}
-              className="w-5 h-5 accent-cyan-400"
-            />
-          </label>
+          <div className="pt-4">
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              data-testid="btn-toggle-autoplay-next"
+              onClick={() => setAutoPlayNextEpisode(!autoPlayNextEpisode)}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B]"
+            >
+              <span className="text-sm font-semibold text-white">{t.autoPlayNextLabel}</span>
+              <span
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold ${
+                  autoPlayNextEpisode
+                    ? 'bg-[#064E3B] text-[#6EE7B7] border border-[#10B981]'
+                    : 'bg-[#4C0519] text-[#FDA4AF] border border-[#F43F5E]'
+                }`}
+              >
+                {autoPlayNextEpisode ? t.enabled : t.disabled}
+              </span>
+            </button>
+          </div>
         </div>
       </section>
 

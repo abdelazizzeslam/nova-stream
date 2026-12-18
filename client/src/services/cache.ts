@@ -19,8 +19,18 @@ export interface CatalogCacheEntry {
   series: SeriesItem[];
 }
 
+export interface CategoriesOnlyCacheEntry {
+  profileId: string;
+  syncedAt: number;
+  liveCategories: LiveCategory[];
+  vodCategories: VodCategory[];
+  seriesCategories: SeriesCategory[];
+}
+
 const cacheKey = (profileId: string) => `nova_catalog_v1_${profileId}`;
+const categoriesCacheKey = (profileId: string) => `nova_cats_v1_${profileId}`;
 const memoryCache = new Map<string, CatalogCacheEntry>();
+const categoriesMemoryCache = new Map<string, CategoriesOnlyCacheEntry>();
 
 export const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -92,9 +102,43 @@ export async function loadCatalogCache(profileId: string): Promise<CatalogCacheE
   return memoryCache.get(key) ?? null;
 }
 
+export function saveCategoriesCache(entry: CategoriesOnlyCacheEntry): void {
+  const key = categoriesCacheKey(entry.profileId);
+  categoriesMemoryCache.set(key, entry);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const serialized = JSON.stringify(entry);
+      if (serialized.length < 500_000) {
+        localStorage.setItem(key, serialized);
+      }
+    }
+  } catch {
+    // Ignore storage quota/restricted mode errors gracefully
+  }
+}
+
+export function loadCategoriesCache(profileId: string): CategoriesOnlyCacheEntry | null {
+  const key = categoriesCacheKey(profileId);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CategoriesOnlyCacheEntry;
+        categoriesMemoryCache.set(key, parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return categoriesMemoryCache.get(key) ?? null;
+}
+
 export async function clearProfileCache(profileId: string): Promise<void> {
   const key = cacheKey(profileId);
+  const catsKey = categoriesCacheKey(profileId);
   memoryCache.delete(key);
+  categoriesMemoryCache.delete(catsKey);
   if (hasIndexedDb()) {
     try {
       await del(key);
@@ -105,6 +149,7 @@ export async function clearProfileCache(profileId: string): Promise<void> {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(key);
+      localStorage.removeItem(catsKey);
     }
   } catch {
     // ignore
@@ -113,6 +158,7 @@ export async function clearProfileCache(profileId: string): Promise<void> {
 
 export async function clearAllCatalogCache(): Promise<void> {
   memoryCache.clear();
+  categoriesMemoryCache.clear();
   if (hasIndexedDb()) {
     try {
       const allKeys = await keys();
@@ -129,7 +175,7 @@ export async function clearAllCatalogCache(): Promise<void> {
     if (typeof localStorage !== 'undefined') {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('nova_catalog_v1_')) {
+        if (k && (k.startsWith('nova_catalog_v1_') || k.startsWith('nova_cats_v1_'))) {
           localStorage.removeItem(k);
         }
       }

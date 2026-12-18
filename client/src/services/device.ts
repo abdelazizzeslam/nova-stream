@@ -1,7 +1,12 @@
-import { getPlatformName, isDirectStandaloneApp, isWebOsApp } from '../utils/platform';
+import {
+  DEFAULT_WEBOS_BACKEND_URL,
+  getPlatformName,
+  isDirectStandaloneApp,
+  isWebOsApp,
+} from '../utils/platform';
 
 export const DEVICE_ID_STORAGE_KEY = 'cineva_device_id';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 const DEVICE_ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const DEVICE_ID_RE = /^CNV-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
@@ -132,6 +137,10 @@ export function resolveDeviceApiBase(
 
   const configured = (pairingServerUrl || customProxyBase || '').trim().replace(/\/+$/, '');
   if (configured) return configured;
+
+  if (isWebOsApp()) {
+    return DEFAULT_WEBOS_BACKEND_URL;
+  }
 
   if (!isDirectStandaloneApp()) {
     return '';

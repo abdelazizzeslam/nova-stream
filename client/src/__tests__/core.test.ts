@@ -5,6 +5,9 @@ import {
   decodeBase64Utf8,
   isProtocolCompatible,
   isSubscriptionExpired,
+  projectLiveStream,
+  projectSeriesItem,
+  projectVodStream,
   resolveInitialStreamRoute,
   resolveStreamUrl,
   sanitizeM3uUrl,
@@ -15,7 +18,12 @@ import {
 import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
-import { isWebOsApp } from '../utils/platform';
+import { CategoryLruCache } from '../services/categoryLru';
+import {
+  DEFAULT_WEBOS_BACKEND_URL,
+  isWebOsApp,
+  resolveEffectiveProxyBase,
+} from '../utils/platform';
 import { generateDeviceId, sanitizePlaylistLabel } from '../services/device';
 import { useAppStore } from '../store/useAppStore';
 
@@ -182,13 +190,31 @@ describe('24-Hour Smart Catalog Cache Freshness', () => {
   });
 });
 
-describe('LG webOS Runtime Detection', () => {
+describe('LG webOS Runtime Detection & Render Cloud Fallback', () => {
   it('detects webOSSystem / PalmSystem / file: packaged environments accurately', () => {
     expect(isWebOsApp({ webOSSystem: {}, location: { protocol: 'http:' } })).toBe(true);
     expect(isWebOsApp({ PalmSystem: {}, location: { protocol: 'http:' } })).toBe(true);
     expect(isWebOsApp({ location: { protocol: 'file:' } })).toBe(true);
     expect(isWebOsApp({ location: { protocol: 'http:' } })).toBe(false);
     expect(isWebOsApp({ location: { protocol: 'https:' } })).toBe(false);
+  });
+
+  it('bakes Render backend fallback for LG webOS and keeps Smart Direct-First stream fallback', () => {
+    expect(DEFAULT_WEBOS_BACKEND_URL).toBe('https://nova-stream-lxlf.onrender.com');
+    expect(resolveEffectiveProxyBase('', { webOSSystem: {}, location: { protocol: 'file:' } })).toBe(
+      'https://nova-stream-lxlf.onrender.com',
+    );
+    expect(
+      resolveEffectiveProxyBase('http://192.168.1.5:7860/', {
+        webOSSystem: {},
+        location: { protocol: 'file:' },
+      }),
+    ).toBe('http://192.168.1.5:7860');
+    expect(
+      resolveStreamUrl('http://provider.tv/live/u/p/1.m3u8', 'proxy', DEFAULT_WEBOS_BACKEND_URL),
+    ).toBe(
+      'https://nova-stream-lxlf.onrender.com/api/stream?url=http%3A%2F%2Fprovider.tv%2Flive%2Fu%2Fp%2F1.m3u8',
+    );
   });
 });
 
@@ -251,5 +277,116 @@ describe('Continue Watching Progress Removal', () => {
     const remaining = useAppStore.getState().watchProgressByProfile['prof-test-1'] || {};
     expect(remaining['vod:2003']).toBeUndefined();
     expect(remaining['series:3002:s1:e1']?.position).toBe(240);
+  });
+});
+
+describe('LG webOS OOM Prevention: Lean Projections, Category LRU & Slim Persistence', () => {
+  it('strips unused raw Xtream fields in lean projections', () => {
+    const rawLive = {
+      num: 1,
+      stream_id: 1001,
+      name: 'Channel 1',
+      category_id: '101',
+      stream_icon: 'http://logo.png',
+      epg_channel_id: 'epg1',
+      added: '1700000',
+      custom_sid: 'huge-unused-string',
+      tv_archive: 1,
+      tv_archive_duration: 7,
+    } as Record<string, unknown>;
+    const live = projectLiveStream(rawLive);
+    expect(live).toEqual({
+      stream_id: 1001,
+      name: 'Channel 1',
+      category_id: '101',
+      stream_icon: 'http://logo.png',
+    });
+    expect('epg_channel_id' in live).toBe(false);
+    expect('custom_sid' in live).toBe(false);
+
+    const rawVod = {
+      num: 2,
+      stream_id: 2003,
+      name: 'Movie 1',
+      category_id: '203',
+      stream_icon: 'http://poster.png',
+      container_extension: 'mp4',
+      rating: '8.9',
+      added: '1750000',
+      rating_5based: 4.5,
+      custom_sid: 'unused',
+    } as Record<string, unknown>;
+    const vod = projectVodStream(rawVod);
+    expect(vod).toEqual({
+      stream_id: 2003,
+      name: 'Movie 1',
+      category_id: '203',
+      stream_icon: 'http://poster.png',
+      container_extension: 'mp4',
+      rating: '8.9',
+      added: '1750000',
+    });
+    expect('rating_5based' in vod).toBe(false);
+
+    const rawSeries = {
+      num: 3,
+      series_id: 3001,
+      name: 'Series 1',
+      category_id: '301',
+      cover: 'http://cover.png',
+      plot: 'Long plot description that wastes RAM across 10k series',
+      cast: 'Actor A, Actor B',
+      backdrop_path: ['http://bg1.png', 'http://bg2.png'],
+      last_modified: '1760000',
+    } as Record<string, unknown>;
+    const ser = projectSeriesItem(rawSeries);
+    expect(ser).toEqual({
+      series_id: 3001,
+      name: 'Series 1',
+      category_id: '301',
+      cover: 'http://cover.png',
+      last_modified: '1760000',
+    });
+    expect('plot' in ser).toBe(false);
+    expect('backdrop_path' in ser).toBe(false);
+  });
+
+  it('evicts least-recently-used categories when exceeding maxEntries = 3', () => {
+    const lru = new CategoryLruCache<number[]>(3);
+    lru.set('cat-1', [1]);
+    lru.set('cat-2', [2]);
+    lru.set('cat-3', [3]);
+    expect(lru.size).toBe(3);
+
+    // Access cat-1 so cat-2 becomes least recently used
+    expect(lru.get('cat-1')).toEqual([1]);
+
+    lru.set('cat-4', [4]);
+    expect(lru.size).toBe(3);
+    expect(lru.get('cat-2')).toBeUndefined();
+    expect(lru.get('cat-1')).toEqual([1]);
+    expect(lru.get('cat-3')).toEqual([3]);
+    expect(lru.get('cat-4')).toEqual([4]);
+  });
+
+  it('never persists large stream or category arrays into Zustand persist storage', () => {
+    useAppStore.setState({
+      liveCategories: [{ category_id: '101', category_name: 'Sports' }],
+      liveStreams: [{ stream_id: 1, name: 'Ch 1', category_id: '101' }],
+      vodStreams: [{ stream_id: 2, name: 'Vod 1', category_id: '201' }],
+      series: [{ series_id: 3, name: 'Ser 1', category_id: '301' }],
+    });
+    const persistOpts = useAppStore.persist.getOptions();
+    const partialized = persistOpts.partialize!(useAppStore.getState()) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(partialized.liveStreams).toBeUndefined();
+    expect(partialized.vodStreams).toBeUndefined();
+    expect(partialized.series).toBeUndefined();
+    expect(partialized.liveCategories).toBeUndefined();
+    expect(partialized.vodCategories).toBeUndefined();
+    expect(partialized.seriesCategories).toBeUndefined();
+    expect(partialized.epgByStreamId).toBeUndefined();
   });
 });

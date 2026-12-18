@@ -14,7 +14,9 @@ import { DashboardScreen } from './components/Dashboard/DashboardScreen';
 import { LiveTvScreen } from './components/LiveTV/LiveTvScreen';
 import { MoviesScreen } from './components/VOD/MoviesScreen';
 import { SeriesScreen } from './components/Series/SeriesScreen';
+import { FavoritesScreen } from './components/Favorites/FavoritesScreen';
 import { RecentlyAddedScreen } from './components/RecentlyAdded/RecentlyAddedScreen';
+import { applyTvModeClass } from './utils/platform';
 import { MultiScreenView } from './components/MultiScreen/MultiScreenView';
 import { SettingsScreen } from './components/Settings/SettingsScreen';
 import { GlobalSearchModal } from './components/Search/GlobalSearchModal';
@@ -73,6 +75,10 @@ export const App: React.FC = () => {
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [language]);
+
+  useEffect(() => {
+    applyTvModeClass();
+  }, []);
 
   useEffect(() => {
     void hydrateActiveProfile().then(() => {
@@ -165,6 +171,7 @@ export const App: React.FC = () => {
           {activeScreen === 'live' && <LiveTvScreen />}
           {activeScreen === 'movies' && <MoviesScreen />}
           {activeScreen === 'series' && <SeriesScreen />}
+          {activeScreen === 'favorites' && <FavoritesScreen />}
           {activeScreen === 'recent' && <RecentlyAddedScreen />}
           {activeScreen === 'multiscreen' && <MultiScreenView />}
           {activeScreen === 'settings' && <SettingsScreen />}

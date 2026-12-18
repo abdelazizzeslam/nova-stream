@@ -206,9 +206,13 @@ export function createMockXtreamApp(baseOriginOverride?: string): express.Expres
         res.json(liveCategories);
         return;
 
-      case 'get_live_streams':
+      case 'get_live_streams': {
+        const catFilter = req.query.category_id ? String(req.query.category_id) : '';
+        const list = catFilter
+          ? liveStreamsData.filter((ch) => ch.cat === catFilter)
+          : liveStreamsData;
         res.json(
-          liveStreamsData.map((ch, idx) => ({
+          list.map((ch, idx) => ({
             num: idx + 1,
             name: ch.name,
             stream_type: 'live',
@@ -224,14 +228,19 @@ export function createMockXtreamApp(baseOriginOverride?: string): express.Expres
           })),
         );
         return;
+      }
 
       case 'get_vod_categories':
         res.json(vodCategories);
         return;
 
-      case 'get_vod_streams':
+      case 'get_vod_streams': {
+        const catFilter = req.query.category_id ? String(req.query.category_id) : '';
+        const list = catFilter
+          ? vodStreamsData.filter((m) => m.cat === catFilter)
+          : vodStreamsData;
         res.json(
-          vodStreamsData.map((m, idx) => ({
+          list.map((m, idx) => ({
             num: idx + 1,
             name: m.name,
             stream_type: 'movie',
@@ -247,6 +256,7 @@ export function createMockXtreamApp(baseOriginOverride?: string): express.Expres
           })),
         );
         return;
+      }
 
       case 'get_vod_info': {
         const vodId = Number(req.query.vod_id || 2003);
@@ -282,9 +292,13 @@ export function createMockXtreamApp(baseOriginOverride?: string): express.Expres
         res.json(seriesCategories);
         return;
 
-      case 'get_series':
+      case 'get_series': {
+        const catFilter = req.query.category_id ? String(req.query.category_id) : '';
+        const list = catFilter
+          ? seriesData.filter((s) => s.cat === catFilter)
+          : seriesData;
         res.json(
-          seriesData.map((s, idx) => ({
+          list.map((s, idx) => ({
             num: idx + 1,
             name: s.name,
             series_id: s.id,
@@ -302,6 +316,7 @@ export function createMockXtreamApp(baseOriginOverride?: string): express.Expres
           })),
         );
         return;
+      }
 
       case 'get_series_info': {
         const seriesId = Number(req.query.series_id || 3002);

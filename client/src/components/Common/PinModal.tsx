@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, X } from 'lucide-react';
 import { getTranslator } from '../../i18n/translations';
 import { useAppStore } from '../../store/useAppStore';
+import { useBackHandler } from '../../hooks/useSpatialNavigation';
 
 interface PinModalProps {
   mode: 'verify' | 'set';
@@ -13,6 +14,8 @@ export const PinModal: React.FC<PinModalProps> = ({ mode, onSuccess, onCancel })
   const lang = useAppStore((s) => s.language);
   const parentalPin = useAppStore((s) => s.parentalPin);
   const t = getTranslator(lang);
+
+  useBackHandler(true, onCancel);
 
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -88,7 +91,9 @@ export const PinModal: React.FC<PinModalProps> = ({ mode, onSuccess, onCancel })
             <button
               key={key}
               type="button"
+              tabIndex={0}
               data-focusable="true"
+              data-auto-focus={key === '1' ? 'true' : undefined}
               onClick={() => {
                 if (key === 'C') {
                   setPin('');

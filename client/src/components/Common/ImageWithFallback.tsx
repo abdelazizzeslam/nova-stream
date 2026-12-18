@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Film, Tv } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { resolveEffectiveProxyBase } from '../../utils/platform';
 import { buildProxiedUrl } from '../../utils/xtream';
 
 interface ImageWithFallbackProps {
@@ -27,7 +28,7 @@ export const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
   const finalSrc =
     src && !failed
       ? /^https?:\/\//i.test(src) && useStreamProxy
-        ? buildProxiedUrl(src, true, customProxyBase)
+        ? buildProxiedUrl(src, true, resolveEffectiveProxyBase(customProxyBase))
         : src
       : '';
 
@@ -49,6 +50,7 @@ export const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
       alt={alt}
       loading="lazy"
       decoding="async"
+      referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
     />

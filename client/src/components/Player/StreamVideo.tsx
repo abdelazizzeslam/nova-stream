@@ -7,7 +7,7 @@ import {
   resolveStreamUrl,
   shouldFallbackToProxy,
 } from '../../utils/xtream';
-import { isDirectStandaloneApp } from '../../utils/platform';
+import { isDirectStandaloneApp, resolveEffectiveProxyBase } from '../../utils/platform';
 import { useAppStore } from '../../store/useAppStore';
 
 export interface TrackOption {
@@ -199,7 +199,8 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       activeRouteRef.current = route;
       onRouteChange?.(route);
 
-      const resolvedUrl = resolveStreamUrl(targetRawUrl, route, customProxyBase);
+      const effectiveProxyBase = resolveEffectiveProxyBase(customProxyBase);
+      const resolvedUrl = resolveStreamUrl(targetRawUrl, route, effectiveProxyBase);
       const isTs = forceTs || /\.ts(\?|$)/i.test(targetRawUrl);
       const isHls = !isTs && (/\.m3u8(\?|$)/i.test(targetRawUrl) || mediaType === 'live');
 

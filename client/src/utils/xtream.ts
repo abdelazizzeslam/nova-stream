@@ -1,9 +1,12 @@
 import type {
   AppError,
   Language,
+  LiveStream,
   PlaybackMode,
+  SeriesItem,
   StreamRoute,
   UserProfile,
+  VodStream,
   XtreamUserInfo,
 } from '../types/iptv';
 
@@ -279,4 +282,43 @@ export function formatDurationSeconds(totalSeconds: number): string {
   const s = secs % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+/**
+ * Memory-safe item projections: immediately drop unused Xtream metadata fields
+ * so large catalogs use a fraction of raw JSON RAM on LG webOS / Smart TVs.
+ */
+export function projectLiveStream(raw: Partial<LiveStream>): LiveStream {
+  return {
+    stream_id: Number(raw.stream_id || 0),
+    name: String(raw.name || ''),
+    category_id: String(raw.category_id ?? ''),
+    ...(raw.stream_icon ? { stream_icon: String(raw.stream_icon) } : {}),
+    ...(raw.direct_source ? { direct_source: String(raw.direct_source) } : {}),
+  };
+}
+
+export function projectVodStream(raw: Partial<VodStream>): VodStream {
+  return {
+    stream_id: Number(raw.stream_id || 0),
+    name: String(raw.name || ''),
+    category_id: String(raw.category_id ?? ''),
+    ...(raw.stream_icon ? { stream_icon: String(raw.stream_icon) } : {}),
+    ...(raw.container_extension ? { container_extension: String(raw.container_extension) } : {}),
+    ...(raw.rating !== undefined && raw.rating !== '' ? { rating: raw.rating } : {}),
+    ...(raw.added !== undefined ? { added: String(raw.added) } : {}),
+    ...(raw.direct_source ? { direct_source: String(raw.direct_source) } : {}),
+  };
+}
+
+export function projectSeriesItem(raw: Partial<SeriesItem>): SeriesItem {
+  return {
+    series_id: Number(raw.series_id || 0),
+    name: String(raw.name || ''),
+    category_id: String(raw.category_id ?? ''),
+    ...(raw.cover ? { cover: String(raw.cover) } : {}),
+    ...(raw.rating !== undefined && raw.rating !== '' ? { rating: raw.rating } : {}),
+    ...(raw.last_modified !== undefined ? { last_modified: String(raw.last_modified) } : {}),
+    ...(raw.added !== undefined ? { added: String(raw.added) } : {}),
+  };
 }

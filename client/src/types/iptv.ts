@@ -9,6 +9,7 @@ export type ScreenId =
   | 'live'
   | 'movies'
   | 'series'
+  | 'favorites'
   | 'recent'
   | 'multiscreen'
   | 'settings';

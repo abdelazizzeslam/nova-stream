@@ -13,6 +13,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { buildLiveStreamUrl } from '../../utils/xtream';
+import { useBackHandler } from '../../hooks/useSpatialNavigation';
 import { ListScrollControls } from '../Common/ListScrollControls';
 import { StreamVideo } from '../Player/StreamVideo';
 
@@ -32,6 +33,8 @@ export const MultiScreenView: React.FC = () => {
   const [pickerSlot, setPickerSlot] = useState<number | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
   const pickerScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useBackHandler(pickerSlot !== null, () => setPickerSlot(null));
 
   const profile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) || null,
@@ -239,7 +242,9 @@ export const MultiScreenView: React.FC = () => {
               <h2 className="text-lg font-bold text-white">{t.selectChannel}</h2>
               <button
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
+                data-auto-focus="true"
                 onClick={() => setPickerSlot(null)}
                 className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300"
               >

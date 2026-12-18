@@ -50,7 +50,151 @@
     border: 1px solid #2a3b5c;
   }
 
-  /* 10-foot Smart TV high-contrast glowing focus ring */
+  /* 10-foot Smart TV root scaling for LG webOS / 1920x1080 viewing distance */
+  html.tv-mode {
+    font-size: 20px;
+  }
+
+  @media (min-width: 1600px) {
+    html.tv-mode {
+      font-size: 22px;
+    }
+  }
+
+  html.tv-mode .tv-container {
+    width: 100% !important;
+    max-width: none !important;
+    padding-left: 2.25rem !important;
+    padding-right: 2.25rem !important;
+  }
+
+  html.tv-mode .tv-full-width {
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  html.tv-mode .tv-header-safe {
+    padding: 18px 28px 14px 28px !important;
+  }
+
+  html.tv-mode .tv-main-catalog {
+    padding: 0 20px 14px 20px !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  /* Chrome-53-safe Flexbox horizontal spacing (avoids flex gap issues on older LG webOS) */
+  [dir='ltr'] .tv-row-gap-xs > * + * {
+    margin-left: 0.45rem;
+  }
+  [dir='rtl'] .tv-row-gap-xs > * + * {
+    margin-right: 0.45rem;
+  }
+  [dir='ltr'] .tv-row-gap-sm > * + * {
+    margin-left: 0.75rem;
+  }
+  [dir='rtl'] .tv-row-gap-sm > * + * {
+    margin-right: 0.75rem;
+  }
+
+  [dir='ltr'] .tv-row-gap-md > * + * {
+    margin-left: 1.25rem;
+  }
+  [dir='rtl'] .tv-row-gap-md > * + * {
+    margin-right: 1.25rem;
+  }
+
+  [dir='ltr'] .tv-row-gap-lg > * + * {
+    margin-left: 1.5rem;
+  }
+  [dir='rtl'] .tv-row-gap-lg > * + * {
+    margin-right: 1.5rem;
+  }
+
+  .tv-sm-row {
+    display: flex;
+    flex-direction: column;
+  }
+  .tv-sm-row > * + * {
+    margin-top: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .tv-sm-row {
+      flex-direction: row;
+      align-items: stretch;
+    }
+    .tv-sm-row > * + * {
+      margin-top: 0;
+    }
+    [dir='ltr'] .tv-sm-row > * + * {
+      margin-left: 0.85rem;
+    }
+    [dir='rtl'] .tv-sm-row > * + * {
+      margin-right: 0.85rem;
+    }
+  }
+
+  .tv-md-row {
+    display: flex;
+    flex-direction: column;
+  }
+  .tv-md-row > * + * {
+    margin-top: 1rem;
+  }
+  @media (min-width: 768px) {
+    .tv-md-row {
+      flex-direction: row;
+      align-items: stretch;
+    }
+    .tv-md-row > * + * {
+      margin-top: 0;
+    }
+    [dir='ltr'] .tv-md-row > * + * {
+      margin-left: 1.25rem;
+    }
+    [dir='rtl'] .tv-md-row > * + * {
+      margin-right: 1.25rem;
+    }
+  }
+
+  .tv-split-row {
+    display: flex;
+    flex-direction: column;
+  }
+  .tv-split-row > * + * {
+    margin-top: 1rem;
+  }
+  @media (min-width: 1024px) {
+    .tv-split-row {
+      flex-direction: row;
+      align-items: stretch;
+    }
+    .tv-split-row > * + * {
+      margin-top: 0;
+    }
+    [dir='ltr'] .tv-split-row > * + * {
+      margin-left: 1.25rem;
+    }
+    [dir='rtl'] .tv-split-row > * + * {
+      margin-right: 1.25rem;
+    }
+  }
+
+  .tv-onboarding-bg {
+    background-color: #090d1e;
+    background-image: linear-gradient(135deg, #070b19 0%, #111836 48%, #1e1445 100%);
+  }
+
+  .tv-input.tv-focused,
+  .tv-input:focus {
+    outline: 4px solid #ffffff !important;
+    outline-offset: 2px !important;
+    border-color: #ffffff !important;
+    box-shadow: 0 0 0 4px #ffffff, 0 0 24px rgba(255, 255, 255, 0.75) !important;
+    transform: scale(1.01);
+  }
+
+  /* 10-foot Smart TV high-contrast pure white glowing focus ring (works on all LG webOS versions) */
   [data-focusable='true'] {
     outline: none;
     transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -59,18 +203,138 @@
       background-color 150ms ease;
   }
 
-  [data-focusable='true']:focus,
-  [data-focusable='true']:focus-visible {
-    outline: 3px solid #22d3ee;
-    outline-offset: 2px;
-    box-shadow: 0 0 0 4px rgba(6, 182, 212, 0.95), 0 0 32px rgba(34, 211, 238, 0.65);
-    border-color: #67e8f9 !important;
-    transform: scale(1.02);
-    z-index: 20;
+  [data-focusable='true'].tv-focused,
+  [data-focusable='true']:focus {
+    outline: 4px solid #ffffff !important;
+    outline-offset: 3px !important;
+    box-shadow: 0 0 0 4px #ffffff, 0 0 28px rgba(255, 255, 255, 0.75) !important;
+    border-color: #ffffff !important;
+    transform: scale(1.035);
+    z-index: 30;
   }
 
-  [data-nav-group='categories']:focus,
-  [data-nav-group='categories']:focus-visible {
-    transform: scale(1.015);
+  [data-focusable='true'].tv-focused:not(.absolute):not(.fixed),
+  [data-focusable='true']:focus:not(.absolute):not(.fixed) {
+    position: relative;
+  }
+
+  [data-nav-group='categories'].tv-focused,
+  [data-nav-group='categories']:focus {
+    transform: scale(1.02);
+  }
+
+  /* Chrome-53-safe responsive Flexbox grids & sidebars (zero display:grid, gap, aspect-ratio, or border-logical) */
+  .tv-flex-wrap-grid {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+
+  .tv-fav-live-card {
+    width: 100%;
+    margin-bottom: 12px;
+  }
+  @media (min-width: 768px) {
+    .tv-fav-live-card {
+      width: 48.6%;
+      margin-left: 0.7%;
+      margin-right: 0.7%;
+      margin-bottom: 14px;
+    }
+  }
+  @media (min-width: 1280px) {
+    .tv-fav-live-card {
+      width: 31.9%;
+      margin-left: 0.7%;
+      margin-right: 0.7%;
+      margin-bottom: 14px;
+    }
+  }
+
+  .tv-fav-poster-card {
+    width: 47.6%;
+    margin-left: 1.2%;
+    margin-right: 1.2%;
+    margin-bottom: 14px;
+  }
+  @media (min-width: 640px) {
+    .tv-fav-poster-card {
+      width: 31.3%;
+      margin-left: 1%;
+      margin-right: 1%;
+    }
+  }
+  @media (min-width: 768px) {
+    .tv-fav-poster-card {
+      width: 23.4%;
+      margin-left: 0.8%;
+      margin-right: 0.8%;
+    }
+  }
+  @media (min-width: 1024px) {
+    .tv-fav-poster-card {
+      width: 18.8%;
+      margin-left: 0.6%;
+      margin-right: 0.6%;
+    }
+  }
+
+  .tv-continue-card {
+    width: 47.6%;
+    margin-left: 1.2%;
+    margin-right: 1.2%;
+    margin-bottom: 14px;
+  }
+  @media (min-width: 640px) {
+    .tv-continue-card {
+      width: 31.3%;
+      margin-left: 1%;
+      margin-right: 1%;
+    }
+  }
+  @media (min-width: 1024px) {
+    .tv-continue-card {
+      width: 18.8%;
+      margin-left: 0.6%;
+      margin-right: 0.6%;
+    }
+  }
+
+  .tv-poster-img-box {
+    width: 100%;
+    height: 235px;
+  }
+  html.tv-mode .tv-poster-img-box {
+    height: 290px;
+  }
+
+  .tv-continue-img {
+    width: 100%;
+    height: 112px;
+  }
+  html.tv-mode .tv-continue-img {
+    height: 132px;
+  }
+
+  @media (min-width: 1024px) {
+    [dir='ltr'] .tv-onboarding-aside-border {
+      border-bottom-width: 0 !important;
+      border-right: 1px solid rgba(42, 59, 92, 0.7);
+    }
+    [dir='rtl'] .tv-onboarding-aside-border {
+      border-bottom-width: 0 !important;
+      border-left: 1px solid rgba(42, 59, 92, 0.7);
+    }
+    [dir='ltr'] .tv-sidebar-border {
+      border-right: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    [dir='rtl'] .tv-sidebar-border {
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+    }
+  }
+
+  html.tv-mode .tv-hide {
+    display: none !important;
   }
 }

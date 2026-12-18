@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fuzzyMatch } from '../../utils/arabicSearch';
 import { buildLiveStreamUrl } from '../../utils/xtream';
+import { useBackHandler } from '../../hooks/useSpatialNavigation';
 import { ListScrollControls } from '../Common/ListScrollControls';
 import { MovieDetailModal } from '../VOD/MovieDetailModal';
 import { SeriesDetailModal } from '../Series/SeriesDetailModal';
@@ -26,6 +27,8 @@ export const GlobalSearchModal: React.FC = () => {
   const [selectedMovie, setSelectedMovie] = useState<VodStream | null>(null);
   const [selectedSeries, setSelectedSeries] = useState<SeriesItem | null>(null);
   const resultsScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useBackHandler(searchOpen && !selectedMovie && !selectedSeries, () => setSearchOpen(false));
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 160);
@@ -69,6 +72,7 @@ export const GlobalSearchModal: React.FC = () => {
             <input
               autoFocus
               data-focusable="true"
+              data-auto-focus="true"
               data-testid="global-search-input"
               type="text"
               value={query}

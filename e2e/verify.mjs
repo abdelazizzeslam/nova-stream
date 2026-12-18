@@ -214,6 +214,9 @@ async function run() {
     assert.ok(vodStats.readyState >= 2, `VOD video readyState expected >=2, got ${vodStats.readyState}`);
 
     await page.getByTestId('btn-player-close').click();
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-modal-close').click();
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'hidden' });
     await page.getByTestId('btn-nav-back').click();
 
     // 6. Series -> Details -> Season tabs
@@ -696,10 +699,138 @@ async function run() {
     });
     assert.ok(scrolledBackTop < scrolledTop, `Expected scrollTop to decrease after clicking Up (was ${scrolledTop}, now ${scrolledBackTop})`);
 
+    // 16. LG webOS Smart TV 1920x1080 D-Pad, IPTV Smarters Pro Dashboard, Back (461) Hierarchy & Player Remote
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('card-live-tv').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.waitForTimeout(120);
+    const initialDashFocus = await page.evaluate(() =>
+      document.activeElement?.getAttribute('data-testid'),
+    );
+    assert.equal(
+      initialDashFocus,
+      'card-live-tv',
+      `Dashboard reload with saved profile must auto-focus card-live-tv, got ${initialDashFocus}`,
+    );
+
+    // ArrowDown from Live TV Hero card lands on Bottom Quick Strip; Quick Favorites opens & Back (461) returns
+    await page.getByTestId('quick-continue').waitFor({ state: 'visible' });
+    await page.getByTestId('quick-favorites').waitFor({ state: 'visible' });
+    await page.getByTestId('quick-account-reload').waitFor({ state: 'visible' });
+    await page.keyboard.press('ArrowDown');
+    const quickFocus = await page.evaluate(() =>
+      document.activeElement?.getAttribute('data-testid'),
+    );
+    assert.ok(
+      quickFocus && quickFocus.startsWith('quick-'),
+      `ArrowDown from Hero card must focus Bottom Quick Strip, got ${quickFocus}`,
+    );
+
+    await page.getByTestId('quick-favorites').click();
+    await page.getByTestId('favorites-screen').waitFor({ state: 'visible' });
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '',
+          keyCode: 461,
+          which: 461,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await page.getByTestId('card-live-tv').waitFor({ state: 'visible' });
+
+    // Live TV Player: OK/Enter toggles OSD, ArrowDown switches channel, Back (461) closes
+    await page.getByTestId('card-live-tv').click();
+    await page.getByTestId('channel-item-1001').waitFor({ state: 'visible' });
+    await page.getByTestId('channel-item-1001').click();
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+    const osdBeforeToggle = await page.getByTestId('player-osd').getAttribute('data-osd-visible');
+    assert.equal(osdBeforeToggle, 'true', 'Player OSD should start visible');
+    await page.keyboard.press('Enter');
+    const osdAfterHide = await page.getByTestId('player-osd').getAttribute('data-osd-visible');
+    assert.equal(osdAfterHide, 'false', 'Enter in player must toggle OSD hidden');
+    await page.keyboard.press('Enter');
+    const osdAfterShow = await page.getByTestId('player-osd').getAttribute('data-osd-visible');
+    assert.equal(osdAfterShow, 'true', 'Enter again in player must toggle OSD visible');
+
+    const titleBeforeZap = await page.locator('[data-testid="video-player-overlay"] h2').textContent();
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(100);
+    const titleAfterZap = await page.locator('[data-testid="video-player-overlay"] h2').textContent();
+    assert.notEqual(titleBeforeZap, titleAfterZap, 'ArrowDown in Live TV player must switch channels');
+
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'hidden' });
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('card-movies').waitFor({ state: 'visible' });
+
+    // 4-Level Back (461) Hierarchy + VOD Seek: Player -> MovieDetailModal -> MoviesScreen -> Dashboard -> ExitConfirm
+    await page.getByTestId('card-movies').click();
+    await page.getByTestId('movie-card-2003').waitFor({ state: 'visible' });
+    await page.getByTestId('movie-card-2003').click();
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'visible' });
+    await page.getByTestId('btn-movie-play').click();
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+
+    await page.keyboard.press('ArrowRight');
+    await page.getByTestId('player-seek-badge').waitFor({ state: 'visible' });
+    const seekFwdText = await page.getByTestId('player-seek-badge').textContent();
+    assert.equal(seekFwdText?.trim(), '+10s', 'ArrowRight in VOD player must seek +10s');
+
+    await page.keyboard.press('ArrowLeft');
+    const seekBackText = await page.getByTestId('player-seek-badge').textContent();
+    assert.equal(seekBackText?.trim(), '-10s', 'ArrowLeft in VOD player must seek -10s');
+
+    // Back 1: Player -> Details
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'hidden' });
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'visible' });
+
+    // Back 2: Details -> Movies Catalog
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('movie-detail-modal').waitFor({ state: 'hidden' });
+    await page.getByTestId('movie-card-2003').waitFor({ state: 'visible' });
+
+    // Back 3: Movies Catalog -> Dashboard
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('card-live-tv').waitFor({ state: 'visible' });
+
+    // Back 4: Dashboard -> Exit Confirm Modal
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '', keyCode: 461, which: 461, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByTestId('exit-confirm-modal').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('exit-confirm-modal').waitFor({ state: 'hidden' });
+
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
 
-    console.log('E2E VERIFICATION PASSED: All 15 checks succeeded with 0 console/page errors.');
+    console.log('E2E VERIFICATION PASSED: All 16 checks succeeded with 0 console/page errors.');
   } catch (err) {
     console.error('E2E VERIFICATION FAILED:', err);
     console.error('--- Mock Xtream Logs ---\n', mockLogs);

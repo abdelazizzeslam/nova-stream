@@ -176,7 +176,7 @@ export const ListScrollControls: React.FC<ListScrollControlsProps> = ({
 
   return (
     <div
-      className={`absolute bottom-3 end-3 z-20 flex flex-col gap-2 pointer-events-none ${className}`}
+      className={`tv-hide absolute bottom-3 end-3 z-20 flex flex-col gap-2 pointer-events-none ${className}`}
     >
       <button
         type="button"

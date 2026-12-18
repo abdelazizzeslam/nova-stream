@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fetchVodInfo } from '../../services/api';
 import { buildVodStreamUrl, formatDurationSeconds } from '../../utils/xtream';
+import { useBackHandler } from '../../hooks/useSpatialNavigation';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
 
 interface MovieDetailModalProps {
@@ -22,6 +23,8 @@ export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({ movie, onClo
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
   const openPlayer = useAppStore((s) => s.openPlayer);
   const t = getTranslator(lang);
+
+  useBackHandler(true, onClose);
 
   const [details, setDetails] = useState<VodInfoResponse | null>(null);
 
@@ -69,7 +72,6 @@ export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({ movie, onClo
       rawUrl,
       resumePosition: resume && savedProgress ? savedProgress.position : 0,
     });
-    onClose();
   };
 
   return (
@@ -144,7 +146,9 @@ export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({ movie, onClo
               <>
                 <button
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
+                  data-auto-focus="true"
                   data-testid="btn-movie-resume"
                   onClick={() => handlePlay(true)}
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-500 text-slate-950 font-extrabold text-sm"
@@ -156,6 +160,7 @@ export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({ movie, onClo
                 </button>
                 <button
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
                   data-testid="btn-movie-play"
                   onClick={() => handlePlay(false)}
@@ -167,7 +172,9 @@ export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({ movie, onClo
             ) : (
               <button
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
+                data-auto-focus="true"
                 data-testid="btn-movie-play"
                 onClick={() => handlePlay(false)}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-500 text-slate-950 font-extrabold text-sm"

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { AlertCircle, CheckCircle2, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, Smartphone } from 'lucide-react';
 import {
   ackPairingSession,
   createPairingSession,
@@ -9,7 +9,7 @@ import {
 } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
-import { isDirectStandaloneApp } from '../../utils/platform';
+import { isDirectStandaloneApp, resolveEffectiveProxyBase } from '../../utils/platform';
 
 export type PairingReceivedPayload =
   | {
@@ -37,7 +37,7 @@ export const QrPairingPanel: React.FC<QrPairingPanelProps> = ({ onCredentialsRec
   const t = getTranslator(lang);
 
   const standaloneApp = isDirectStandaloneApp();
-  const pairingBase = (pairingServerUrl || customProxyBase || '').trim().replace(/\/+$/, '');
+  const pairingBase = resolveEffectiveProxyBase(pairingServerUrl || customProxyBase);
   const standaloneNoPairing = standaloneApp && !pairingBase;
 
   const [code, setCode] = useState<string>('');
@@ -130,44 +130,29 @@ export const QrPairingPanel: React.FC<QrPairingPanelProps> = ({ onCredentialsRec
   }, [standaloneNoPairing, status, code, pairingBase, addToast, t]);
 
   if (standaloneNoPairing) {
-    return (
-      <div
-        data-testid="qr-standalone-notice"
-        className="glass-card rounded-3xl p-6 flex flex-col items-center text-center space-y-4 border border-emerald-500/25"
-      >
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300">
-          <ShieldCheck className="w-6 h-6" />
-        </div>
-        <h3 className="font-bold text-base text-white">{t.qrStandaloneTitle}</h3>
-        <p className="text-xs text-slate-300 leading-relaxed max-w-xs">{t.qrStandaloneDesc}</p>
-      </div>
-    );
+    return null;
   }
 
   return (
-    <div className="glass-card rounded-3xl p-6 flex flex-col items-center text-center space-y-4">
-      <div className="flex items-center gap-2 text-cyan-400">
-        <Smartphone className="w-5 h-5" />
-        <h3 className="font-bold text-base">{t.qrLoginTitle}</h3>
-      </div>
-
-      <p className="text-xs text-slate-400 leading-relaxed max-w-xs">{t.qrLoginSubtitle}</p>
-
+    <div className="bg-[#0B1221]/90 border border-[#2A3B5C] rounded-2xl p-3.5 sm:p-4 flex flex-row items-center tv-row-gap-md">
       {status === 'received' ? (
         <div
           data-testid="qr-received-badge"
-          className="w-full rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-4 space-y-3"
+          className="w-full rounded-xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex flex-row items-center justify-between tv-row-gap-sm"
         >
-          <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto" />
-          <p className="text-sm font-bold text-emerald-200 leading-relaxed">
-            {t.qrReceivedSuccess}
-          </p>
+          <div className="flex flex-row items-center tv-row-gap-sm min-w-0">
+            <CheckCircle2 className="w-7 h-7 text-emerald-400 shrink-0" />
+            <p className="text-xs sm:text-sm font-bold text-emerald-200 leading-snug">
+              {t.qrReceivedSuccess}
+            </p>
+          </div>
           <button
             type="button"
+            tabIndex={0}
             data-focusable="true"
             data-testid="btn-qr-new-code"
             onClick={() => void initSession()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white border border-white/15"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] hover:bg-[#1E293B] text-xs font-bold text-white border border-[#2A3B5C] shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{t.qrNewCode}</span>
@@ -175,62 +160,59 @@ export const QrPairingPanel: React.FC<QrPairingPanelProps> = ({ onCredentialsRec
         </div>
       ) : (
         <>
-          <div className="p-3.5 rounded-2xl bg-white shadow-lg">
+          <div className="p-2.5 rounded-xl bg-white shadow-lg shrink-0">
             {lanUrl && status === 'pending' ? (
-              <QRCodeSVG value={lanUrl} size={156} level="M" />
+              <QRCodeSVG value={lanUrl} size={108} level="M" />
             ) : (
-              <div className="w-[156px] h-[156px] flex items-center justify-center bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl px-2">
+              <div className="w-[108px] h-[108px] flex items-center justify-center bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg px-2 text-center">
                 <span>{status === 'expired' ? t.qrExpired : '...'}</span>
               </div>
             )}
           </div>
 
-          {pairError && (
-            <div
-              role="alert"
-              data-testid="qr-login-error"
-              className="w-full rounded-xl bg-rose-500/15 border border-rose-500/40 p-2.5 text-xs text-rose-200 flex items-start gap-2 text-start"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
-              <span>{pairError}</span>
+          <div className="flex-1 min-w-0 space-y-1.5 text-start">
+            <div className="flex flex-row items-center tv-row-gap-sm text-[#22D3EE]">
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <h3 className="font-extrabold text-sm text-white truncate">{t.qrLoginTitle}</h3>
             </div>
-          )}
 
-          {code && (
-            <div className="space-y-1">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                {t.qrCodeLabel}
-              </div>
+            <p className="text-[11px] sm:text-xs text-[#CBD5E1] leading-snug line-clamp-2">
+              {t.qrLoginSubtitle}
+            </p>
+
+            {pairError && (
               <div
-                dir="ltr"
-                data-testid="pairing-code"
-                className="text-2xl font-extrabold tracking-[0.3em] text-cyan-300 bg-slate-900/90 border border-cyan-500/30 rounded-xl px-4 py-1.5"
+                role="alert"
+                data-testid="qr-login-error"
+                className="rounded-lg bg-rose-500/15 border border-rose-500/40 px-2 py-1 text-[11px] text-rose-200 flex items-center gap-1.5"
               >
-                {code}
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                <span className="truncate">{pairError}</span>
               </div>
-            </div>
-          )}
+            )}
 
-          {lanUrl && (
-            <div
-              dir="ltr"
-              className="text-[11px] text-slate-400 break-all max-w-[260px] bg-black/25 rounded-lg px-2.5 py-1.5 border border-white/5"
-            >
-              {lanUrl}
-            </div>
-          )}
+            <div className="flex flex-row flex-wrap items-center tv-row-gap-sm pt-0.5">
+              {code && (
+                <div
+                  dir="ltr"
+                  data-testid="pairing-code"
+                  className="text-base sm:text-lg font-mono font-extrabold tracking-[0.22em] text-[#67E8F9] bg-[#070B14] border border-[#06B6D4]/50 rounded-xl px-3 py-1"
+                >
+                  {code}
+                </div>
+              )}
 
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span>{status === 'expired' ? t.qrExpired : t.qrWaiting}</span>
-            <button
-              type="button"
-              data-focusable="true"
-              onClick={() => void initSession()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-cyan-300 border border-white/10"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{t.qrRefresh}</span>
-            </button>
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={() => void initSession()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] text-xs font-bold text-[#67E8F9] border border-[#2A3B5C]"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{t.qrRefresh}</span>
+              </button>
+            </div>
           </div>
         </>
       )}

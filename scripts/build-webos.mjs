@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 
 process.env.TEMP = 'd:\\temp';
 process.env.TMP = 'd:\\temp';
+fs.mkdirSync('d:\\temp', { recursive: true });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -386,6 +387,9 @@ async function main() {
     env: {
       ...process.env,
       VITE_WEBOS_BUILD: 'true',
+      VITE_BACKEND_URL: process.env.VITE_BACKEND_URL || 'https://nova-stream-lxlf.onrender.com',
+      VITE_DEVICE_API_BASE:
+        process.env.VITE_DEVICE_API_BASE || 'https://nova-stream-lxlf.onrender.com',
       TEMP: 'd:\\temp',
       TMP: 'd:\\temp',
     },
@@ -434,6 +438,7 @@ async function main() {
   }
 
   verifyIpkArchive(outputIpkPath, appInfo.id);
+  console.log(`\nFINAL_WEBOS_IPK=${outputIpkPath}`);
 }
 
 await main();

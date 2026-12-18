@@ -57,6 +57,7 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
             type="button"
             tabIndex={0}
             data-focusable="true"
+            data-auto-focus="true"
             data-testid="btn-exit-cancel"
             onClick={onCancel}
             className="py-3.5 px-4 rounded-2xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-base font-bold text-white inline-flex items-center justify-center gap-2"

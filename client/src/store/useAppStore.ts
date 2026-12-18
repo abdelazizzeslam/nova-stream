@@ -42,17 +42,23 @@ import {
   clearAllCatalogCache,
   clearProfileCache,
   loadCatalogCache,
+  loadCategoriesCache,
   saveCatalogCache,
+  saveCategoriesCache,
   shouldAutoSyncCatalog,
 } from '../services/cache';
+import { categoryItemLru } from '../services/categoryLru';
 import {
   classifyXtreamError,
   cleanCredential,
+  projectLiveStream,
+  projectSeriesItem,
+  projectVodStream,
   sanitizeM3uUrl,
   sanitizeServerUrl,
   sortRecentlyAdded,
 } from '../utils/xtream';
-import { isDirectStandaloneApp } from '../utils/platform';
+import { isDirectStandaloneApp, isLowMemoryTvMode } from '../utils/platform';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 
 interface PersistedState {
@@ -90,6 +96,8 @@ interface RuntimeState {
   isSyncing: boolean;
   syncStage: SyncStage;
   syncError: AppError | null;
+  categoryLoading: boolean;
+  loadedCategoryKey: string | null;
   playerRequest: PlayerMediaRequest | null;
   searchOpen: boolean;
   parentalUnlocked: boolean;
@@ -127,6 +135,7 @@ interface StoreActions {
   deleteProfile: (profileId: string) => Promise<void>;
   syncActiveProfile: (forceNetwork?: boolean) => Promise<void>;
   hydrateActiveProfile: () => Promise<void>;
+  loadCategoryItems: (kind: 'live' | 'vod' | 'series', categoryId: string) => Promise<void>;
 
   toggleFavorite: (kind: keyof ProfileFavorites, id: number) => void;
   saveWatchProgress: (entry: WatchProgressEntry) => void;
@@ -155,7 +164,21 @@ export type AppStore = PersistedState & RuntimeState & StoreActions;
 const emptyFavorites = (): ProfileFavorites => ({ live: [], vod: [], series: [] });
 
 let activeSyncToken = 0;
+let activeCategoryToken = 0;
 const memoryStateStorage = new Map<string, string>();
+
+function evictInactiveStreamsForScreen(
+  screen: ScreenId,
+  profile: UserProfile | undefined,
+): Partial<RuntimeState> {
+  if (!isLowMemoryTvMode() || !profile || profile.type !== 'xtream') {
+    return {};
+  }
+  if (screen === 'live') return { vodStreams: [], series: [] };
+  if (screen === 'movies') return { liveStreams: [], series: [] };
+  if (screen === 'series') return { liveStreams: [], vodStreams: [] };
+  return { liveStreams: [], vodStreams: [], series: [] };
+}
 
 const safeStateStorage = {
   getItem: (name: string): string | null => {
@@ -235,6 +258,8 @@ export const useAppStore = create<AppStore>()(
       isSyncing: false,
       syncStage: null,
       syncError: null,
+      categoryLoading: false,
+      loadedCategoryKey: null,
       playerRequest: null,
       searchOpen: false,
       parentalUnlocked: false,
@@ -281,20 +306,33 @@ export const useAppStore = create<AppStore>()(
             state.activeScreen === 'onboarding'
               ? state.screenHistory
               : [...state.screenHistory.slice(-8), state.activeScreen];
-          return { activeScreen: screen, screenHistory: nextHistory };
+          const activeProfile = state.profiles.find((p) => p.id === state.activeProfileId);
+          return {
+            activeScreen: screen,
+            screenHistory: nextHistory,
+            ...evictInactiveStreamsForScreen(screen, activeProfile),
+          };
         }),
 
       goBack: () =>
         set((state) => {
           if (state.playerRequest) return { playerRequest: null };
           if (state.searchOpen) return { searchOpen: false };
+          const activeProfile = state.profiles.find((p) => p.id === state.activeProfileId);
           if (state.screenHistory.length > 0) {
             const copy = [...state.screenHistory];
             const prev = copy.pop()!;
-            return { activeScreen: prev, screenHistory: copy };
+            return {
+              activeScreen: prev,
+              screenHistory: copy,
+              ...evictInactiveStreamsForScreen(prev, activeProfile),
+            };
           }
           if (state.activeScreen !== 'dashboard' && state.activeProfileId) {
-            return { activeScreen: 'dashboard' };
+            return {
+              activeScreen: 'dashboard',
+              ...evictInactiveStreamsForScreen('dashboard', activeProfile),
+            };
           }
           return state;
         }),
@@ -430,11 +468,17 @@ export const useAppStore = create<AppStore>()(
       switchProfile: async (profileId) => {
         const target = get().profiles.find((p) => p.id === profileId);
         if (!target) return;
+        categoryItemLru.clear();
         set({
           activeProfileId: profileId,
           activeScreen: 'dashboard',
           screenHistory: [],
+          liveStreams: [],
+          vodStreams: [],
+          series: [],
           epgByStreamId: {},
+          loadedCategoryKey: null,
+          categoryLoading: false,
           syncError: null,
         });
         await get().hydrateActiveProfile();
@@ -442,6 +486,7 @@ export const useAppStore = create<AppStore>()(
       },
 
       deleteProfile: async (profileId) => {
+        categoryItemLru.clearPrefix(`${profileId}:`);
         await clearProfileCache(profileId);
         set((state) => {
           const nextProfiles = state.profiles.filter((p) => p.id !== profileId);
@@ -465,13 +510,46 @@ export const useAppStore = create<AppStore>()(
       },
 
       hydrateActiveProfile: async () => {
-        const { activeProfileId } = get();
+        const { activeProfileId, profiles } = get();
         applyDocumentDirection(get().language);
-        if (!activeProfileId) {
+        const resolvedId = activeProfileId || profiles[0]?.id || null;
+        if (!resolvedId) {
           set({ activeScreen: 'onboarding' });
           return;
         }
-        const cached = await loadCatalogCache(activeProfileId);
+        if (resolvedId !== activeProfileId) {
+          set({ activeProfileId: resolvedId });
+        }
+        if (get().activeScreen === 'onboarding') {
+          set({ activeScreen: 'dashboard' });
+        }
+
+        const profile = profiles.find((p) => p.id === resolvedId);
+        if (isLowMemoryTvMode() && profile?.type === 'xtream') {
+          const catsCached = loadCategoriesCache(resolvedId);
+          if (catsCached) {
+            set({
+              liveCategories: catsCached.liveCategories,
+              vodCategories: catsCached.vodCategories,
+              seriesCategories: catsCached.seriesCategories,
+              liveStreams: [],
+              vodStreams: [],
+              series: [],
+              lastSyncedAt: catsCached.syncedAt,
+              activeScreen: get().activeScreen === 'onboarding' ? 'dashboard' : get().activeScreen,
+            });
+          } else {
+            set({
+              liveStreams: [],
+              vodStreams: [],
+              series: [],
+              activeScreen: get().activeScreen === 'onboarding' ? 'dashboard' : get().activeScreen,
+            });
+          }
+          return;
+        }
+
+        const cached = await loadCatalogCache(resolvedId);
         if (cached) {
           set({
             liveCategories: cached.liveCategories,
@@ -490,10 +568,184 @@ export const useAppStore = create<AppStore>()(
         }
       },
 
+      loadCategoryItems: async (kind, categoryId) => {
+        const { activeProfileId, profiles, customProxyBase } = get();
+        const profile = profiles.find((p) => p.id === activeProfileId);
+        if (
+          !profile ||
+          profile.type !== 'xtream' ||
+          !profile.serverUrl ||
+          !profile.username ||
+          !profile.password ||
+          !categoryId
+        ) {
+          return;
+        }
+
+        const lruKey = `${profile.id}:${kind}:${categoryId}`;
+        const cached = categoryItemLru.get(lruKey);
+        if (cached) {
+          if (kind === 'live') {
+            set({
+              liveStreams: cached as LiveStream[],
+              loadedCategoryKey: lruKey,
+              categoryLoading: false,
+            });
+          } else if (kind === 'vod') {
+            set({
+              vodStreams: cached as VodStream[],
+              loadedCategoryKey: lruKey,
+              categoryLoading: false,
+            });
+          } else {
+            set({
+              series: cached as SeriesItem[],
+              loadedCategoryKey: lruKey,
+              categoryLoading: false,
+            });
+          }
+          return;
+        }
+
+        const token = ++activeCategoryToken;
+        set({ categoryLoading: true });
+        try {
+          if (kind === 'live') {
+            const raw = await fetchLiveStreams(
+              profile.serverUrl,
+              profile.username,
+              profile.password,
+              customProxyBase,
+              categoryId,
+            );
+            if (token !== activeCategoryToken || get().activeProfileId !== profile.id) return;
+            const projected = (Array.isArray(raw) ? raw : []).map(projectLiveStream);
+            categoryItemLru.set(lruKey, projected);
+            set({ liveStreams: projected, loadedCategoryKey: lruKey, categoryLoading: false });
+            return;
+          }
+
+          if (kind === 'vod') {
+            const raw = await fetchVodStreams(
+              profile.serverUrl,
+              profile.username,
+              profile.password,
+              customProxyBase,
+              categoryId,
+            );
+            if (token !== activeCategoryToken || get().activeProfileId !== profile.id) return;
+            const projected = sortRecentlyAdded((Array.isArray(raw) ? raw : []).map(projectVodStream));
+            categoryItemLru.set(lruKey, projected);
+            set({ vodStreams: projected, loadedCategoryKey: lruKey, categoryLoading: false });
+            return;
+          }
+
+          const raw = await fetchSeries(
+            profile.serverUrl,
+            profile.username,
+            profile.password,
+            customProxyBase,
+            categoryId,
+          );
+          if (token !== activeCategoryToken || get().activeProfileId !== profile.id) return;
+          const projected = sortRecentlyAdded((Array.isArray(raw) ? raw : []).map(projectSeriesItem));
+          categoryItemLru.set(lruKey, projected);
+          set({ series: projected, loadedCategoryKey: lruKey, categoryLoading: false });
+        } catch {
+          if (token === activeCategoryToken) {
+            set({ categoryLoading: false });
+          }
+        }
+      },
+
       syncActiveProfile: async (forceNetwork = false) => {
         const { activeProfileId, profiles, customProxyBase } = get();
         const profile = profiles.find((p) => p.id === activeProfileId);
         if (!profile) return;
+
+        // Memory-safe LG webOS mode for Xtream accounts: categories ONLY (never bulk-download 50k+ items)
+        if (isLowMemoryTvMode() && profile.type === 'xtream') {
+          if (!forceNetwork) {
+            const catsCached = loadCategoriesCache(profile.id);
+            const hasCats = Boolean(
+              catsCached &&
+                (catsCached.liveCategories.length > 0 ||
+                  catsCached.vodCategories.length > 0 ||
+                  catsCached.seriesCategories.length > 0),
+            );
+            if (catsCached) {
+              set({
+                liveCategories: catsCached.liveCategories,
+                vodCategories: catsCached.vodCategories,
+                seriesCategories: catsCached.seriesCategories,
+                lastSyncedAt: catsCached.syncedAt,
+              });
+            }
+            if (!shouldAutoSyncCatalog(catsCached?.syncedAt, hasCats)) {
+              return;
+            }
+          }
+
+          if (!profile.serverUrl || !profile.username || !profile.password) {
+            return;
+          }
+
+          const syncToken = ++activeSyncToken;
+          set({ isSyncing: true, syncStage: 'live', syncError: null });
+          try {
+            const [liveCats, vodCats, seriesCats, auth] = await Promise.all([
+              fetchLiveCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+              fetchVodCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+              fetchSeriesCategories(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => []),
+              authenticateXtream(profile.serverUrl, profile.username, profile.password, customProxyBase).catch(() => null),
+            ]);
+            if (syncToken !== activeSyncToken) return;
+
+            const now = Date.now();
+            const safeLiveCats = Array.isArray(liveCats) ? liveCats : [];
+            const safeVodCats = Array.isArray(vodCats) ? vodCats : [];
+            const safeSeriesCats = Array.isArray(seriesCats) ? seriesCats : [];
+
+            await clearProfileCache(profile.id);
+            saveCategoriesCache({
+              profileId: profile.id,
+              syncedAt: now,
+              liveCategories: safeLiveCats,
+              vodCategories: safeVodCats,
+              seriesCategories: safeSeriesCats,
+            });
+            categoryItemLru.clearPrefix(`${profile.id}:`);
+
+            if (syncToken !== activeSyncToken) return;
+            set((state) => ({
+              liveCategories: safeLiveCats,
+              vodCategories: safeVodCats,
+              seriesCategories: safeSeriesCats,
+              liveStreams: [],
+              vodStreams: [],
+              series: [],
+              loadedCategoryKey: null,
+              lastSyncedAt: now,
+              isSyncing: false,
+              syncStage: null,
+              syncError: null,
+              profiles: state.profiles.map((p) =>
+                p.id === profile.id
+                  ? {
+                      ...p,
+                      userInfo: auth?.user_info ?? p.userInfo,
+                      serverInfo: auth?.server_info ?? p.serverInfo,
+                      lastSyncedAt: now,
+                    }
+                  : p,
+              ),
+            }));
+          } catch (err) {
+            if (syncToken !== activeSyncToken) return;
+            set({ isSyncing: false, syncStage: null, syncError: classifyXtreamError(err) });
+          }
+          return;
+        }
 
         if (!forceNetwork) {
           const cached = await loadCatalogCache(profile.id);
@@ -564,7 +816,7 @@ export const useAppStore = create<AppStore>()(
           ]);
           if (syncToken !== activeSyncToken) return;
           const safeLiveCats = Array.isArray(liveCats) ? liveCats : [];
-          const safeLive = Array.isArray(liveChans) ? liveChans : [];
+          const safeLive = (Array.isArray(liveChans) ? liveChans : []).map(projectLiveStream);
           set({ liveCategories: safeLiveCats, liveStreams: safeLive });
 
           // Stage 2: VOD Movies
@@ -575,7 +827,9 @@ export const useAppStore = create<AppStore>()(
           ]);
           if (syncToken !== activeSyncToken) return;
           const safeVodCats = Array.isArray(vodCats) ? vodCats : [];
-          const safeVod = sortRecentlyAdded(Array.isArray(vodItems) ? vodItems : []);
+          const safeVod = sortRecentlyAdded(
+            (Array.isArray(vodItems) ? vodItems : []).map(projectVodStream),
+          );
           set({ vodCategories: safeVodCats, vodStreams: safeVod });
 
           // Stage 3: Series + silent auth refresh
@@ -589,7 +843,9 @@ export const useAppStore = create<AppStore>()(
 
           const now = Date.now();
           const safeSeriesCats = Array.isArray(seriesCats) ? seriesCats : [];
-          const safeSeries = sortRecentlyAdded(Array.isArray(seriesItems) ? seriesItems : []);
+          const safeSeries = sortRecentlyAdded(
+            (Array.isArray(seriesItems) ? seriesItems : []).map(projectSeriesItem),
+          );
 
           await saveCatalogCache({
             profileId: profile.id,
@@ -824,8 +1080,9 @@ export const useAppStore = create<AppStore>()(
       },
 
       clearAllCache: async () => {
+        categoryItemLru.clear();
         await clearAllCatalogCache();
-        set({ epgByStreamId: {}, lastSyncedAt: null });
+        set({ epgByStreamId: {}, lastSyncedAt: null, loadedCategoryKey: null });
       },
 
       checkDeviceAccess: async (playlistLabelOverride) => {
@@ -881,6 +1138,17 @@ export const useAppStore = create<AppStore>()(
         multiScreenLayout: state.multiScreenLayout,
         multiScreenSlots: state.multiScreenSlots,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        applyDocumentDirection(state.language);
+        const resolvedId = state.activeProfileId || state.profiles[0]?.id || null;
+        if (resolvedId) {
+          state.activeProfileId = resolvedId;
+          state.activeScreen = 'dashboard';
+        } else {
+          state.activeScreen = 'onboarding';
+        }
+      },
     },
   ),
 );

@@ -7,14 +7,15 @@ import {
   Globe,
   Link2,
   Loader2,
+  QrCode,
   Smartphone,
   Trash2,
   Tv,
   Users,
-  QrCode,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
+import { isDirectStandaloneApp, resolveEffectiveProxyBase } from '../../utils/platform';
 import { formatExpiryDate, isSubscriptionExpired, sanitizeServerUrl } from '../../utils/xtream';
 import { CinevaMark } from '../Common/CinevaLogo';
 import { QrPairingPanel, type PairingReceivedPayload } from './QrPairingPanel';
@@ -25,6 +26,8 @@ export const OnboardingScreen: React.FC = () => {
   const profiles = useAppStore((s) => s.profiles);
   const activeProfileId = useAppStore((s) => s.activeProfileId);
   const isSyncing = useAppStore((s) => s.isSyncing);
+  const customProxyBase = useAppStore((s) => s.customProxyBase);
+  const pairingServerUrl = useAppStore((s) => s.pairingServerUrl);
   const loginXtreamProfile = useAppStore((s) => s.loginXtreamProfile);
   const loginM3uProfile = useAppStore((s) => s.loginM3uProfile);
   const switchProfile = useAppStore((s) => s.switchProfile);
@@ -33,6 +36,9 @@ export const OnboardingScreen: React.FC = () => {
   const deviceId = useAppStore((s) => s.deviceId);
   const addToast = useAppStore((s) => s.addToast);
   const t = getTranslator(lang);
+
+  const showQrSection =
+    !isDirectStandaloneApp() || Boolean(resolveEffectiveProxyBase(pairingServerUrl || customProxyBase));
 
   const handleCopyDeviceId = () => {
     try {
@@ -121,75 +127,34 @@ export const OnboardingScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-white relative overflow-x-hidden flex flex-col justify-between p-4 sm:p-8">
-      {/* Top Header */}
-      <header className="relative z-10 max-w-6xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <CinevaMark className="w-12 h-12 shrink-0" />
-          <div>
-            <div className="text-2xl font-extrabold tracking-wider text-white">{t.appName}</div>
-            <div className="text-xs text-[#CBD5E1]">{t.tagline}</div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-focusable="true"
-            data-testid="onboarding-device-id"
-            onClick={handleCopyDeviceId}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F172A] border-2 border-[#06B6D4] text-xs font-bold text-white hover:bg-[#162033]"
-            title={t.deviceIdLabel}
-          >
-            <Smartphone className="w-4 h-4 text-[#22D3EE] shrink-0" />
-            <span className="text-[#CBD5E1]">{t.deviceIdLabel}:</span>
-            <span dir="ltr" className="font-mono font-extrabold tracking-wider text-[#67E8F9]">
-              {deviceId}
-            </span>
-            <Copy className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
-          </button>
-
-          {activeProfileId && (
-            <button
-              type="button"
-              data-focusable="true"
-              onClick={() => navigate('dashboard')}
-              className="px-4 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] text-xs font-bold text-white hover:border-[#06B6D4]"
-            >
-              {t.back}
-            </button>
-          )}
-          <button
-            type="button"
-            data-focusable="true"
-            onClick={() => setLanguage(lang === 'ar' ? 'en' : 'ar')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] text-xs font-bold text-[#67E8F9] hover:border-[#06B6D4]"
-          >
-            <Globe className="w-4 h-4" />
-            <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="relative z-10 max-w-6xl w-full mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Login Card */}
-        <section className="lg:col-span-8 bg-[#0F172A] border border-[#2A3B5C] rounded-3xl p-6 sm:p-8 shadow-glass space-y-6">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white">{t.welcomeTitle}</h1>
-            <p className="text-sm text-[#CBD5E1]">{t.welcomeSubtitle}</p>
+    <div className="min-h-screen w-full tv-onboarding-bg text-white flex flex-col lg:flex-row lg:h-screen lg:overflow-hidden">
+      {/* Brand & Actions Side (~44% width on TV/Desktop) */}
+      <aside className="w-full lg:w-[44%] flex flex-col justify-between p-5 sm:p-7 lg:p-8 xl:p-10 border-b border-[#2A3B5C]/70 tv-onboarding-aside-border bg-[#070B14]/45">
+        <div className="flex-1 flex flex-col justify-center space-y-5">
+          {/* Logo & Title */}
+          <div className="flex flex-row items-center tv-row-gap-md">
+            <CinevaMark className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 drop-shadow-2xl" />
+            <div className="min-w-0">
+              <div className="text-2xl sm:text-3xl xl:text-4xl font-extrabold tracking-wider text-white">
+                {t.appName}
+              </div>
+              <div className="text-xs sm:text-sm text-[#CBD5E1] mt-0.5">{t.tagline}</div>
+            </div>
           </div>
 
-          {/* Playlist Type Selector */}
-          <div className="grid grid-cols-3 gap-2 p-1.5 rounded-2xl bg-[#0B1221] border border-[#2A3B5C]">
+          {/* Horizontal Mode Switcher Tabs (guaranteed single horizontal row in RTL & LTR) */}
+          <div className="flex flex-row items-stretch tv-row-gap-sm p-2 rounded-2xl bg-[#0B1221] border border-[#2A3B5C]">
             <button
               type="button"
+              tabIndex={0}
               data-focusable="true"
+              data-auto-focus={tab === 'xtream' ? 'true' : undefined}
+              data-testid="tab-xtream"
               onClick={() => {
                 setTab('xtream');
                 setErrorText('');
               }}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+              className={`flex-1 min-w-0 min-h-[50px] flex flex-row items-center justify-center tv-row-gap-sm py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${
                 tab === 'xtream'
                   ? 'bg-[#06B6D4] text-[#030712]'
                   : 'bg-[#162033] text-white hover:bg-[#1E293B]'
@@ -201,12 +166,15 @@ export const OnboardingScreen: React.FC = () => {
 
             <button
               type="button"
+              tabIndex={0}
               data-focusable="true"
+              data-auto-focus={tab === 'm3u' ? 'true' : undefined}
+              data-testid="tab-m3u"
               onClick={() => {
                 setTab('m3u');
                 setErrorText('');
               }}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+              className={`flex-1 min-w-0 min-h-[50px] flex flex-row items-center justify-center tv-row-gap-sm py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${
                 tab === 'm3u'
                   ? 'bg-[#06B6D4] text-[#030712]'
                   : 'bg-[#162033] text-white hover:bg-[#1E293B]'
@@ -218,12 +186,15 @@ export const OnboardingScreen: React.FC = () => {
 
             <button
               type="button"
+              tabIndex={0}
               data-focusable="true"
+              data-auto-focus={tab === 'profiles' ? 'true' : undefined}
+              data-testid="tab-profiles"
               onClick={() => {
                 setTab('profiles');
                 setErrorText('');
               }}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+              className={`flex-1 min-w-0 min-h-[50px] flex flex-row items-center justify-center tv-row-gap-sm py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${
                 tab === 'profiles'
                   ? 'bg-[#06B6D4] text-[#030712]'
                   : 'bg-[#162033] text-white hover:bg-[#1E293B]'
@@ -234,6 +205,112 @@ export const OnboardingScreen: React.FC = () => {
                 {t.tabProfiles} ({profiles.length})
               </span>
             </button>
+          </div>
+
+          {/* Language, Device ID & Back Row */}
+          <div className="flex flex-row flex-wrap items-center tv-row-gap-sm">
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              onClick={() => setLanguage(lang === 'ar' ? 'en' : 'ar')}
+              className="min-h-[44px] inline-flex flex-row items-center tv-row-gap-xs px-4 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] text-xs sm:text-sm font-bold text-[#67E8F9] hover:border-[#06B6D4] mb-2"
+            >
+              <Globe className="w-4 h-4 shrink-0" />
+              <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              data-testid="onboarding-device-id"
+              onClick={handleCopyDeviceId}
+              className="min-h-[44px] inline-flex flex-row items-center tv-row-gap-xs px-3.5 py-2 rounded-xl bg-[#0B1221] border border-[#06B6D4] text-xs font-bold text-white hover:bg-[#162033] mb-2"
+              title={t.deviceIdLabel}
+            >
+              <Smartphone className="w-4 h-4 text-[#22D3EE] shrink-0" />
+              <span className="text-[#CBD5E1]">{t.deviceIdLabel}:</span>
+              <span dir="ltr" className="font-mono font-extrabold tracking-wider text-[#67E8F9]">
+                {deviceId}
+              </span>
+              <Copy className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+            </button>
+
+            {activeProfileId && (
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={() => navigate('dashboard')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] text-xs sm:text-sm font-bold text-white hover:border-[#06B6D4] mb-2"
+              >
+                {t.back}
+              </button>
+            )}
+          </div>
+
+          {/* Compact QR Pairing (shown on LG webOS & Render web; collapsed toggle on mobile) */}
+          {showQrSection && (
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                data-testid="btn-toggle-mobile-qr"
+                onClick={() => setShowMobileQr((v) => !v)}
+                className="md:hidden w-full py-3 px-4 rounded-2xl bg-[#162033] border border-[#2A3B5C] text-sm font-bold text-[#67E8F9] flex items-center justify-center gap-2"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>{showMobileQr ? t.hideQrPairingMobile : t.showQrPairingMobile}</span>
+              </button>
+              <div className={showMobileQr ? 'block' : 'hidden md:block'}>
+                <QrPairingPanel onCredentialsReceived={handleCredentialsReceived} />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Corner Privacy / Terms Links */}
+        <div className="pt-4 flex flex-row flex-wrap items-center justify-between tv-row-gap-xs text-xs text-[#94A3B8]">
+          <div className="flex flex-row items-center tv-row-gap-sm">
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              data-testid="link-privacy"
+              onClick={() => {
+                window.location.hash = '#/privacy';
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
+            >
+              {t.privacyPolicy}
+            </button>
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              data-testid="link-terms"
+              onClick={() => {
+                window.location.hash = '#/terms';
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
+            >
+              {t.termsOfService}
+            </button>
+          </div>
+          <span className="hidden xl:inline text-[11px] text-[#94A3B8]">
+            BYOP • Zero Preloaded Content
+          </span>
+        </div>
+      </aside>
+
+      {/* Login Form Side (~56% width on TV/Desktop, vertically centered) */}
+      <main className="w-full lg:w-[56%] flex-1 flex flex-col justify-center p-5 sm:p-8 lg:p-10 xl:px-14 overflow-y-auto">
+        <div className="w-full max-w-2xl lg:max-w-none mx-auto space-y-5">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+              {t.enterSubscriptionDetails}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#CBD5E1]">{t.welcomeSubtitle}</p>
           </div>
 
           {errorText && (
@@ -248,110 +325,111 @@ export const OnboardingScreen: React.FC = () => {
           )}
 
           {tab === 'xtream' && (
-            <form onSubmit={handleXtreamSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
-                    {t.profileName}
-                  </label>
-                  <input
-                    data-focusable="true"
-                    data-testid="input-profile-name"
-                    type="text"
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    placeholder={t.profileNamePlaceholder}
-                    className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 text-sm text-white placeholder:text-[#94A3B8]"
-                  />
-                </div>
+            <form onSubmit={handleXtreamSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1">
+                  {t.profileName}
+                </label>
+                <input
+                  data-focusable="true"
+                  data-testid="input-profile-name"
+                  type="text"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  placeholder={t.anyNamePlaceholder}
+                  className="tv-input w-full min-h-[56px] lg:min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
+                />
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
-                    {t.serverUrl}
-                  </label>
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1">
+                  {t.username}
+                </label>
+                <input
+                  dir="ltr"
+                  data-focusable="true"
+                  data-testid="input-username"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={t.usernamePlaceholder}
+                  className="tv-input w-full min-h-[56px] lg:min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1">
+                  {t.password}
+                </label>
+                <div className="flex flex-row items-stretch tv-row-gap-sm">
                   <input
                     dir="ltr"
                     data-focusable="true"
-                    data-testid="input-server-url"
-                    type="text"
+                    data-testid="input-password"
+                    type={showPassword ? 'text' : 'password'}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     required
-                    value={serverUrl}
-                    onChange={(e) => setServerUrl(e.target.value)}
-                    placeholder={t.serverUrlPlaceholder}
-                    className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 text-sm text-white placeholder:text-[#94A3B8]"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t.passwordPlaceholder}
+                    className="tv-input flex-1 min-w-0 min-h-[56px] lg:min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
                   />
-                  {sanitizedPreview && sanitizedPreview !== serverUrl && (
-                    <div dir="ltr" className="text-[11px] text-[#22D3EE] mt-1">
-                      {t.sanitizedPreview} {sanitizedPreview}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
-                    {t.username}
-                  </label>
-                  <input
-                    dir="ltr"
+                  <button
+                    type="button"
+                    tabIndex={0}
                     data-focusable="true"
-                    data-testid="input-username"
-                    type="text"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    required
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder={t.usernamePlaceholder}
-                    className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 text-sm text-white placeholder:text-[#94A3B8]"
-                  />
+                    data-testid="btn-toggle-password"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="min-w-[60px] min-h-[56px] lg:min-h-[60px] rounded-2xl bg-[#162033] hover:bg-[#1E293B] border-2 border-[#3B4F7A] text-[#E2E8F0] flex items-center justify-center shrink-0"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
-                    {t.password}
-                  </label>
-                  <div className="relative">
-                    <input
-                      dir="ltr"
-                      data-focusable="true"
-                      data-testid="input-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={t.passwordPlaceholder}
-                      className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 pe-11 text-sm text-white placeholder:text-[#94A3B8]"
-                    />
-                    <button
-                      type="button"
-                      data-focusable="true"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute inset-y-0 end-2 flex items-center px-2 bg-transparent text-[#CBD5E1] hover:text-[#22D3EE]"
-                      aria-label="Toggle password visibility"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1">
+                  {t.serverUrl}
+                </label>
+                <input
+                  dir="ltr"
+                  data-focusable="true"
+                  data-testid="input-server-url"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  required
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  placeholder={t.serverUrlShortPlaceholder}
+                  className="tv-input w-full min-h-[56px] lg:min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
+                />
+                {sanitizedPreview && sanitizedPreview !== serverUrl && (
+                  <div dir="ltr" className="text-xs text-[#22D3EE] mt-1 font-semibold">
+                    {t.sanitizedPreview} {sanitizedPreview}
                   </div>
-                </div>
+                )}
               </div>
 
               <button
                 ref={xtreamSubmitRef}
                 type="submit"
+                tabIndex={0}
                 data-focusable="true"
                 data-testid="btn-xtream-submit"
                 disabled={isSyncing}
-                className="w-full py-3.5 rounded-2xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60"
+                className="w-full min-h-[64px] lg:min-h-[66px] mt-1 rounded-2xl bg-[#22D3EE] hover:bg-[#67E8F9] text-[#030712] font-extrabold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-xl disabled:opacity-60"
               >
                 {isSyncing && <Loader2 className="w-5 h-5 animate-spin" />}
-                <span>{isSyncing ? t.connecting : t.connectAndLoad}</span>
+                <span>{isSyncing ? t.connecting : t.addUserConnect}</span>
               </button>
             </form>
           )}
@@ -359,7 +437,7 @@ export const OnboardingScreen: React.FC = () => {
           {tab === 'm3u' && (
             <form onSubmit={handleM3uSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1.5">
                   {t.profileName}
                 </label>
                 <input
@@ -367,13 +445,13 @@ export const OnboardingScreen: React.FC = () => {
                   type="text"
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
-                  placeholder={t.profileNamePlaceholder}
-                  className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 text-sm text-white placeholder:text-[#94A3B8]"
+                  placeholder={t.anyNamePlaceholder}
+                  className="tv-input w-full min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
+                <label className="block text-xs sm:text-sm font-bold text-[#E2E8F0] mb-1.5">
                   {t.m3uUrl}
                 </label>
                 <input
@@ -388,28 +466,29 @@ export const OnboardingScreen: React.FC = () => {
                   value={m3uUrl}
                   onChange={(e) => setM3uUrl(e.target.value)}
                   placeholder={t.m3uUrlPlaceholder}
-                  className="w-full rounded-xl bg-[#0B1221] border border-[#2A3B5C] px-4 py-3 text-sm text-white placeholder:text-[#94A3B8]"
+                  className="tv-input w-full min-h-[60px] rounded-2xl bg-[#0B1221] border-2 border-[#2A3B5C] px-4 py-3 text-base sm:text-lg font-semibold text-white placeholder:text-[#94A3B8]"
                 />
               </div>
 
               <button
                 ref={m3uSubmitRef}
                 type="submit"
+                tabIndex={0}
                 data-focusable="true"
                 data-testid="btn-m3u-submit"
                 disabled={isSyncing}
-                className="w-full py-3.5 rounded-2xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 disabled:opacity-60"
+                className="w-full min-h-[66px] rounded-2xl bg-[#22D3EE] hover:bg-[#67E8F9] text-[#030712] font-extrabold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-xl disabled:opacity-60"
               >
                 {isSyncing && <Loader2 className="w-5 h-5 animate-spin" />}
-                <span>{isSyncing ? t.connecting : t.connectAndLoad}</span>
+                <span>{isSyncing ? t.connecting : t.addUserConnect}</span>
               </button>
             </form>
           )}
 
           {tab === 'profiles' && (
-            <div className="space-y-3">
+            <div className="space-y-3 max-h-[65vh] overflow-y-auto pe-1">
               {profiles.length === 0 ? (
-                <div className="text-center py-10 text-[#94A3B8] text-sm">
+                <div className="text-center py-12 text-[#94A3B8] text-base font-semibold bg-[#0B1221]/70 border border-[#2A3B5C] rounded-2xl">
                   {t.noSavedProfiles}
                 </div>
               ) : (
@@ -418,18 +497,21 @@ export const OnboardingScreen: React.FC = () => {
                   return (
                     <div
                       key={p.id}
-                      className="bg-[#111827] border border-[#2A3B5C] rounded-2xl p-4 flex items-center justify-between gap-4"
+                      className="bg-[#0B1221] border-2 border-[#2A3B5C] rounded-2xl p-4 flex flex-row items-center justify-between tv-row-gap-md"
                     >
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
                         onClick={() => void switchProfile(p.id)}
-                        className="flex-1 text-start space-y-1 rounded-xl p-1 bg-[#111827] text-white"
+                        className="flex-1 text-start space-y-1 rounded-xl p-1 text-white min-w-0"
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white">{p.name}</span>
+                        <div className="flex flex-row items-center tv-row-gap-sm">
+                          <span className="text-lg font-extrabold text-white truncate">
+                            {p.name}
+                          </span>
                           <span
-                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                            className={`text-xs px-2.5 py-0.5 rounded-full font-bold shrink-0 ${
                               p.type === 'm3u'
                                 ? 'bg-[#312E81] text-white'
                                 : expired
@@ -444,11 +526,11 @@ export const OnboardingScreen: React.FC = () => {
                                 : t.statusActive}
                           </span>
                         </div>
-                        <div dir="ltr" className="text-xs text-[#CBD5E1] truncate">
+                        <div dir="ltr" className="text-xs sm:text-sm text-[#CBD5E1] truncate">
                           {p.type === 'xtream' ? `${p.username} @ ${p.serverUrl}` : p.m3uUrl}
                         </div>
                         {p.type === 'xtream' && p.userInfo?.exp_date && (
-                          <div className="text-[11px] text-[#CBD5E1]">
+                          <div className="text-xs text-[#94A3B8]">
                             {t.expiresAt}: {formatExpiryDate(p.userInfo.exp_date, lang)}
                           </div>
                         )}
@@ -456,12 +538,13 @@ export const OnboardingScreen: React.FC = () => {
 
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
                         onClick={() => void deleteProfile(p.id)}
-                        className="p-2.5 rounded-xl bg-[#4C0519] hover:bg-[#881337] text-[#FDA4AF] border border-[#F43F5E]"
+                        className="min-w-[48px] min-h-[48px] p-3 rounded-xl bg-[#4C0519] hover:bg-[#881337] text-[#FDA4AF] border border-[#F43F5E] flex items-center justify-center shrink-0"
                         aria-label={t.delete}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-5 h-5" />
                       </button>
                     </div>
                   );
@@ -469,54 +552,8 @@ export const OnboardingScreen: React.FC = () => {
               )}
             </div>
           )}
-        </section>
-
-        {/* Mobile QR Toggle + QR Code Quick Login Panel (Always visible on Desktop/TV, collapsed by default on Mobile) */}
-        <aside className="lg:col-span-4 space-y-3">
-          <button
-            type="button"
-            data-testid="btn-toggle-mobile-qr"
-            onClick={() => setShowMobileQr((v) => !v)}
-            className="md:hidden w-full py-3 px-4 rounded-2xl bg-[#162033] border border-[#2A3B5C] text-sm font-bold text-[#67E8F9] flex items-center justify-center gap-2"
-          >
-            <QrCode className="w-4 h-4" />
-            <span>{showMobileQr ? t.hideQrPairingMobile : t.showQrPairingMobile}</span>
-          </button>
-          <div className={showMobileQr ? 'block' : 'hidden md:block'}>
-            <QrPairingPanel onCredentialsReceived={handleCredentialsReceived} />
-          </div>
-        </aside>
-      </main>
-
-      <footer className="relative z-10 max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#94A3B8]">
-        <span>CINEVA IPTV • Pure Bring-Your-Own-Playlist (BYOP) IPTV Architecture</span>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            tabIndex={0}
-            data-focusable="true"
-            data-testid="link-privacy"
-            onClick={() => {
-              window.location.hash = '#/privacy';
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
-          >
-            {t.privacyPolicy}
-          </button>
-          <button
-            type="button"
-            tabIndex={0}
-            data-focusable="true"
-            data-testid="link-terms"
-            onClick={() => {
-              window.location.hash = '#/terms';
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[#162033] border border-[#2A3B5C] text-[#67E8F9] hover:border-[#06B6D4] font-semibold"
-          >
-            {t.termsOfService}
-          </button>
         </div>
-      </footer>
+      </main>
     </div>
   );
 };

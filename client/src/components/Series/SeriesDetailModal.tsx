@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
 import { fetchSeriesInfo } from '../../services/api';
 import { buildSeriesEpisodeUrl } from '../../utils/xtream';
+import { useBackHandler } from '../../hooks/useSpatialNavigation';
 import { ImageWithFallback } from '../Common/ImageWithFallback';
 import { ListScrollControls } from '../Common/ListScrollControls';
 
@@ -23,6 +24,8 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
   const openPlayer = useAppStore((s) => s.openPlayer);
   const t = getTranslator(lang);
+
+  useBackHandler(true, onClose);
 
   const [details, setDetails] = useState<SeriesInfoResponse | null>(null);
   const [activeSeason, setActiveSeason] = useState<string>('1');
@@ -98,7 +101,6 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
           }
         : undefined,
     });
-    onClose();
   };
 
   return (
@@ -166,7 +168,9 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
                 <button
                   key={sKey}
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
+                  data-auto-focus={episodes.length === 0 && activeSeason === sKey ? 'true' : undefined}
                   data-testid={`season-tab-${sKey}`}
                   onClick={() => setActiveSeason(sKey)}
                   className={`px-4 py-2 rounded-xl text-xs font-bold ${
@@ -196,7 +200,9 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({ item, onCl
                 <button
                   key={ep.id}
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
+                  data-auto-focus={idx === 0 ? 'true' : undefined}
                   data-testid={`episode-btn-${ep.episode_num}`}
                   onClick={() => playEpisode(ep, idx)}
                   className="w-full glass-card rounded-2xl p-3.5 flex items-center justify-between gap-4 text-start hover:border-purple-400/50"

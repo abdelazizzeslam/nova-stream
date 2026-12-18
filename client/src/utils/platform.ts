@@ -37,8 +37,60 @@ export function isWebOsApp(winObj?: WebOsWindowLike): boolean {
   }
 }
 
+export function isTvMode(winObj?: WebOsWindowLike): boolean {
+  if (isWebOsApp(winObj)) return true;
+  try {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    return /web0s|webos|smart-tv|smarttv|tizen|android tv|googletv|bravia|aft|hbbtv/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
+export function applyTvModeClass(): void {
+  try {
+    if (typeof document === 'undefined') return;
+    if (isTvMode()) {
+      document.documentElement.classList.add('tv-mode');
+    } else {
+      document.documentElement.classList.remove('tv-mode');
+    }
+  } catch {
+    // ignore DOM errors
+  }
+}
+
+export const DEFAULT_WEBOS_BACKEND_URL = 'https://nova-stream-lxlf.onrender.com';
+
+export function getDefaultBackendUrl(winObj?: WebOsWindowLike): string {
+  try {
+    const envUrl = (
+      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_BACKEND_URL || ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (envUrl) return envUrl;
+  } catch {
+    // ignore
+  }
+  return isWebOsApp(winObj) ? DEFAULT_WEBOS_BACKEND_URL : '';
+}
+
+export function resolveEffectiveProxyBase(
+  customProxyBase?: string,
+  winObj?: WebOsWindowLike,
+): string {
+  const custom = (customProxyBase || '').trim().replace(/\/+$/, '');
+  if (custom) return custom;
+  return getDefaultBackendUrl(winObj);
+}
+
 export function isDirectStandaloneApp(): boolean {
-  return isNativePlatform() || isWebOsApp();
+  return isNativePlatform();
+}
+
+export function isLowMemoryTvMode(winObj?: WebOsWindowLike): boolean {
+  return isWebOsApp(winObj);
 }
 
 export function getPlatformName(): string {

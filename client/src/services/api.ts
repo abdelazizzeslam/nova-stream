@@ -10,11 +10,16 @@ import type {
   VodStream,
   XtreamAuthResponse,
 } from '../types/iptv';
-import { directHttpGet, isDirectStandaloneApp } from '../utils/platform';
+import {
+  directHttpGet,
+  isNativePlatform,
+  isWebOsApp,
+  resolveEffectiveProxyBase,
+} from '../utils/platform';
 import { sanitizeServerUrl } from '../utils/xtream';
 
 function apiEndpoint(path: string, customProxyBase?: string): string {
-  const base = (customProxyBase || '').trim().replace(/\/+$/, '');
+  const base = resolveEffectiveProxyBase(customProxyBase);
   return `${base}${path}`;
 }
 
@@ -141,8 +146,23 @@ export async function authenticateXtream(
   password: string,
   customProxyBase?: string,
 ): Promise<XtreamAuthResponse> {
-  if (isDirectStandaloneApp()) {
+  if (isNativePlatform()) {
     return callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
+  }
+  if (isWebOsApp()) {
+    try {
+      return await callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'UNAUTHORIZED' || code === 'EXPIRED') {
+        throw err;
+      }
+      return postProxyJson<XtreamAuthResponse>(
+        '/api/xtream',
+        { serverUrl, username, password },
+        customProxyBase,
+      );
+    }
   }
   return postProxyJson<XtreamAuthResponse>(
     '/api/xtream',
@@ -159,8 +179,23 @@ export async function fetchXtreamAction<T>(
   params?: Record<string, string | number>,
   customProxyBase?: string,
 ): Promise<T> {
-  if (isDirectStandaloneApp()) {
+  if (isNativePlatform()) {
     return callDirectXtream<T>(serverUrl, username, password, action, params);
+  }
+  if (isWebOsApp()) {
+    try {
+      return await callDirectXtream<T>(serverUrl, username, password, action, params);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'UNAUTHORIZED' || code === 'EXPIRED') {
+        throw err;
+      }
+      return postProxyJson<T>(
+        '/api/xtream',
+        { serverUrl, username, password, action, params },
+        customProxyBase,
+      );
+    }
   }
   return postProxyJson<T>(
     '/api/xtream',
@@ -181,7 +216,16 @@ export const fetchLiveStreams = (
   username: string,
   password: string,
   proxyBase?: string,
-) => fetchXtreamAction<LiveStream[]>(serverUrl, username, password, 'get_live_streams', undefined, proxyBase);
+  categoryId?: string,
+) =>
+  fetchXtreamAction<LiveStream[]>(
+    serverUrl,
+    username,
+    password,
+    'get_live_streams',
+    categoryId ? { category_id: categoryId } : undefined,
+    proxyBase,
+  );
 
 export const fetchVodCategories = (
   serverUrl: string,
@@ -195,7 +239,16 @@ export const fetchVodStreams = (
   username: string,
   password: string,
   proxyBase?: string,
-) => fetchXtreamAction<VodStream[]>(serverUrl, username, password, 'get_vod_streams', undefined, proxyBase);
+  categoryId?: string,
+) =>
+  fetchXtreamAction<VodStream[]>(
+    serverUrl,
+    username,
+    password,
+    'get_vod_streams',
+    categoryId ? { category_id: categoryId } : undefined,
+    proxyBase,
+  );
 
 export const fetchVodInfo = (
   serverUrl: string,
@@ -233,7 +286,16 @@ export const fetchSeries = (
   username: string,
   password: string,
   proxyBase?: string,
-) => fetchXtreamAction<SeriesItem[]>(serverUrl, username, password, 'get_series', undefined, proxyBase);
+  categoryId?: string,
+) =>
+  fetchXtreamAction<SeriesItem[]>(
+    serverUrl,
+    username,
+    password,
+    'get_series',
+    categoryId ? { category_id: categoryId } : undefined,
+    proxyBase,
+  );
 
 export const fetchSeriesInfo = (
   serverUrl: string,
@@ -275,7 +337,7 @@ export async function fetchXmltvEpg(
   password: string,
   proxyBase?: string,
 ): Promise<string> {
-  if (isDirectStandaloneApp()) {
+  if (isNativePlatform()) {
     const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
     const target = new URL(`${cleanBase}/xmltv.php`);
     target.searchParams.set('username', username.trim());
@@ -285,6 +347,20 @@ export async function fetchXmltvEpg(
       throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
     }
     return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+  }
+  if (isWebOsApp()) {
+    try {
+      const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
+      const target = new URL(`${cleanBase}/xmltv.php`);
+      target.searchParams.set('username', username.trim());
+      target.searchParams.set('password', password.trim());
+      const res = await directHttpGet(target.toString(), 20_000);
+      if (res.status >= 200 && res.status < 300) {
+        return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+      }
+    } catch {
+      // Fall back to Render proxy on CORS/network errors
+    }
   }
   const res = await fetch(apiEndpoint('/api/epg', proxyBase), {
     method: 'POST',
@@ -298,13 +374,24 @@ export async function fetchXmltvEpg(
 }
 
 export async function fetchM3uPlaylist(url: string, proxyBase?: string): Promise<string> {
-  if (isDirectStandaloneApp()) {
+  if (isNativePlatform()) {
     const cleanUrl = sanitizeServerUrl(url);
     const res = await directHttpGet(cleanUrl, 20_000);
     if (res.status < 200 || res.status >= 300) {
       throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
     }
     return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+  }
+  if (isWebOsApp()) {
+    try {
+      const cleanUrl = sanitizeServerUrl(url);
+      const res = await directHttpGet(cleanUrl, 18_000);
+      if (res.status >= 200 && res.status < 300) {
+        return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+      }
+    } catch {
+      // Fall back to Render proxy on CORS/network errors
+    }
   }
   const res = await fetch(apiEndpoint('/api/m3u', proxyBase), {
     method: 'POST',

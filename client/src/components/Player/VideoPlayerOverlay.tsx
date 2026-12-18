@@ -26,6 +26,7 @@ import {
   resolveInitialStreamRoute,
 } from '../../utils/xtream';
 import { isDirectStandaloneApp } from '../../utils/platform';
+import { useKeyInterceptor } from '../../hooks/useSpatialNavigation';
 import { ListScrollControls } from '../Common/ListScrollControls';
 import { StreamVideo, type TrackOption } from './StreamVideo';
 
@@ -46,8 +47,11 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const playPauseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const drawerScrollRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const seekTimerRef = useRef<number | null>(null);
   const trackCtrlRef = useRef<{
     setAudioTrack: (id: number) => void;
     setSubtitleTrack: (id: number) => void;
@@ -56,6 +60,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [playing, setPlaying] = useState(true);
   const [buffering, setBuffering] = useState(true);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [seekBadge, setSeekBadge] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -109,20 +114,45 @@ export const VideoPlayerOverlay: React.FC = () => {
     if (playing && !drawerOpen && nextEpCountdown === null) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
-      }, 3000);
+      }, 4500);
     }
   }, [playing, drawerOpen, nextEpCountdown]);
 
   useEffect(() => {
     if (!playerRequest) return;
+    overlayRef.current?.focus({ preventScroll: true });
     bumpControlsTimer();
     return () => {
       if (hideTimerRef.current) {
         window.clearTimeout(hideTimerRef.current);
         hideTimerRef.current = null;
       }
+      if (seekTimerRef.current) {
+        window.clearTimeout(seekTimerRef.current);
+        seekTimerRef.current = null;
+      }
     };
   }, [playerRequest, bumpControlsTimer]);
+
+  useEffect(() => {
+    if (!playerRequest || controlsVisible || drawerOpen || nextEpCountdown !== null) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active.closest('[data-player-controls="true"]')) {
+      overlayRef.current?.focus({ preventScroll: true });
+    }
+  }, [playerRequest, controlsVisible, drawerOpen, nextEpCountdown]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const timer = window.setTimeout(() => {
+      const target =
+        drawerScrollRef.current?.querySelector<HTMLElement>('[data-active-channel="true"]') ||
+        drawerScrollRef.current?.querySelector<HTMLElement>('[data-focusable="true"]');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [drawerOpen]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -216,29 +246,226 @@ export const VideoPlayerOverlay: React.FC = () => {
     [playerRequest, activeProfile, liveStreams, openPlayer],
   );
 
-  // Keyboard shortcuts while player is open
-  useEffect(() => {
-    if (!playerRequest) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === ' ' || e.key === 'MediaPlayPause') {
-        e.preventDefault();
-        const vid = videoRef.current;
-        if (!vid) return;
+  const seekBy = useCallback(
+    (deltaSec: number) => {
+      const vid = videoRef.current;
+      if (!vid || !playerRequest || playerRequest.mediaType === 'live') return;
+      const nextTime = Math.max(0, (vid.currentTime || 0) + deltaSec);
+      vid.currentTime = Number.isFinite(vid.duration) && vid.duration > 0 ? Math.min(vid.duration, nextTime) : nextTime;
+      setCurrentTime(vid.currentTime);
+      setSeekBadge(deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`);
+      if (seekTimerRef.current) window.clearTimeout(seekTimerRef.current);
+      seekTimerRef.current = window.setTimeout(() => setSeekBadge(null), 900);
+    },
+    [playerRequest],
+  );
+
+  // Full-Screen LG TV Remote & Keyboard Interceptor
+  useKeyInterceptor(Boolean(playerRequest), (e: KeyboardEvent) => {
+    if (!playerRequest) return false;
+    const code = e.keyCode || e.which || 0;
+    const active = document.activeElement as HTMLElement | null;
+    const isOnControlButton = Boolean(active && active.closest('[data-player-controls="true"]'));
+
+    // Back (LG 461 / Escape / GoBack / BrowserBack / Tizen 10009 / MediaStop 413)
+    if (
+      e.key === 'Escape' ||
+      e.key === 'Esc' ||
+      e.key === 'GoBack' ||
+      e.key === 'BrowserBack' ||
+      e.key === 'MediaStop' ||
+      code === 27 ||
+      code === 461 ||
+      code === 10009 ||
+      code === 413
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        overlayRef.current?.focus({ preventScroll: true });
+        return true;
+      }
+      if (nextEpCountdown !== null) {
+        setNextEpCountdown(null);
+        overlayRef.current?.focus({ preventScroll: true });
+        return true;
+      }
+      videoRef.current?.pause();
+      closePlayer();
+      return true;
+    }
+
+    // Play / Pause / Rewind / FastForward media keys
+    if (
+      e.key === ' ' ||
+      e.key === 'MediaPlayPause' ||
+      e.key === 'MediaPlay' ||
+      e.key === 'MediaPause' ||
+      code === 415 ||
+      code === 19
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      const vid = videoRef.current;
+      if (vid) {
         if (vid.paused) vid.play().catch(() => {});
         else vid.pause();
-      } else if (playerRequest.mediaType === 'live' && !drawerOpen) {
-        if (e.key === 'ChannelUp' || e.key === 'PageUp') {
-          e.preventDefault();
-          zapChannel(-1);
-        } else if (e.key === 'ChannelDown' || e.key === 'PageDown') {
-          e.preventDefault();
-          zapChannel(1);
-        }
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [playerRequest, drawerOpen, zapChannel]);
+      bumpControlsTimer();
+      return true;
+    }
+
+    if (e.key === 'MediaRewind' || code === 412) {
+      if (playerRequest.mediaType !== 'live') {
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(-10);
+        bumpControlsTimer();
+        return true;
+      }
+    }
+
+    if (e.key === 'MediaFastForward' || code === 417) {
+      if (playerRequest.mediaType !== 'live') {
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(10);
+        bumpControlsTimer();
+        return true;
+      }
+    }
+
+    // Channel Up / Down hardware keys
+    if (
+      playerRequest.mediaType === 'live' &&
+      !drawerOpen &&
+      (e.key === 'ChannelUp' || e.key === 'PageUp' || code === 427 || code === 33)
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      zapChannel(-1);
+      bumpControlsTimer();
+      return true;
+    }
+    if (
+      playerRequest.mediaType === 'live' &&
+      !drawerOpen &&
+      (e.key === 'ChannelDown' || e.key === 'PageDown' || code === 428 || code === 34)
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      zapChannel(1);
+      bumpControlsTimer();
+      return true;
+    }
+
+    // Let spatial navigation handle drawer & next-episode card
+    if (drawerOpen || nextEpCountdown !== null) {
+      return false;
+    }
+
+    const osdVisibleNow = controlsVisible || !playing;
+
+    // OK / Enter toggles OSD when not focused on an OSD button
+    if (e.key === 'Enter' || code === 13) {
+      if (isOnControlButton && osdVisibleNow) {
+        bumpControlsTimer();
+        if (code === 13 && e.key !== 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          active?.click();
+          return true;
+        }
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (controlsVisible) {
+        if (hideTimerRef.current) {
+          window.clearTimeout(hideTimerRef.current);
+          hideTimerRef.current = null;
+        }
+        setControlsVisible(false);
+        overlayRef.current?.focus({ preventScroll: true });
+      } else {
+        bumpControlsTimer();
+      }
+      return true;
+    }
+
+    // ArrowUp / ArrowDown
+    if (e.key === 'ArrowUp' || e.key === 'Up' || code === 38) {
+      if (isOnControlButton && osdVisibleNow) {
+        bumpControlsTimer();
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (playerRequest.mediaType === 'live') {
+        zapChannel(-1);
+        bumpControlsTimer();
+      } else {
+        bumpControlsTimer();
+        window.requestAnimationFrame(() => closeBtnRef.current?.focus({ preventScroll: true }));
+      }
+      return true;
+    }
+
+    if (e.key === 'ArrowDown' || e.key === 'Down' || code === 40) {
+      if (isOnControlButton && osdVisibleNow) {
+        bumpControlsTimer();
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (playerRequest.mediaType === 'live') {
+        zapChannel(1);
+        bumpControlsTimer();
+      } else {
+        bumpControlsTimer();
+        window.requestAnimationFrame(() => playPauseBtnRef.current?.focus({ preventScroll: true }));
+      }
+      return true;
+    }
+
+    // ArrowLeft / ArrowRight
+    if (e.key === 'ArrowLeft' || e.key === 'Left' || code === 37) {
+      if (isOnControlButton && osdVisibleNow) {
+        bumpControlsTimer();
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (playerRequest.mediaType !== 'live') {
+        seekBy(-10);
+        bumpControlsTimer();
+      } else {
+        bumpControlsTimer();
+        window.requestAnimationFrame(() => playPauseBtnRef.current?.focus({ preventScroll: true }));
+      }
+      return true;
+    }
+
+    if (e.key === 'ArrowRight' || e.key === 'Right' || code === 39) {
+      if (isOnControlButton && osdVisibleNow) {
+        bumpControlsTimer();
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (playerRequest.mediaType !== 'live') {
+        seekBy(10);
+        bumpControlsTimer();
+      } else {
+        bumpControlsTimer();
+        window.requestAnimationFrame(() => playPauseBtnRef.current?.focus({ preventScroll: true }));
+      }
+      return true;
+    }
+
+    return false;
+  });
 
   if (!playerRequest) return null;
 
@@ -250,12 +477,6 @@ export const VideoPlayerOverlay: React.FC = () => {
     } else {
       vid.pause();
     }
-  };
-
-  const seekBy = (deltaSec: number) => {
-    const vid = videoRef.current;
-    if (!vid || playerRequest.mediaType === 'live') return;
-    vid.currentTime = Math.max(0, (vid.currentTime || 0) + deltaSec);
   };
 
   const cycleAspectRatio = () => {
@@ -318,14 +539,17 @@ export const VideoPlayerOverlay: React.FC = () => {
             ? `${resolution.w}x${resolution.h}`
             : 'LIVE';
 
+  const osdVisible = controlsVisible || !playing || drawerOpen;
+
   return (
     <div
       ref={overlayRef}
+      tabIndex={-1}
       data-focus-scope="modal"
+      data-player-root="true"
       data-testid="video-player-overlay"
       onMouseMove={bumpControlsTimer}
-      onKeyDown={bumpControlsTimer}
-      className="fixed inset-0 z-[90] bg-black flex flex-col justify-between select-none"
+      className="fixed inset-0 z-[90] bg-black flex flex-col justify-between select-none outline-none"
     >
       {/* Video Surface (Tap to toggle controls on touchscreens) */}
       <div
@@ -372,19 +596,33 @@ export const VideoPlayerOverlay: React.FC = () => {
         />
       </div>
 
+      {/* Seek Feedback Pill */}
+      {seekBadge && (
+        <div
+          data-testid="player-seek-badge"
+          className="pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-6 py-3 rounded-2xl bg-[#070B14]/90 border-2 border-[#22D3EE] text-2xl font-extrabold text-[#67E8F9] shadow-2xl"
+          dir="ltr"
+        >
+          {seekBadge}
+        </div>
+      )}
+
       {/* Top Gradient Header */}
       <div
+        data-player-controls="true"
         onClick={(e) => {
           e.stopPropagation();
           bumpControlsTimer();
         }}
         className={`relative z-10 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-3 sm:p-6 flex items-center justify-between gap-3 transition-opacity duration-200 ${
-          controlsVisible || !playing || drawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
+            ref={closeBtnRef}
             type="button"
+            tabIndex={0}
             data-focusable="true"
             data-testid="btn-player-close"
             onClick={() => closePlayer()}
@@ -461,7 +699,9 @@ export const VideoPlayerOverlay: React.FC = () => {
               <button
                 key={ch.stream_id}
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
+                data-active-channel={ch.stream_id === playerRequest.liveStreamId ? 'true' : undefined}
                 onClick={() => {
                   setDrawerOpen(false);
                   openPlayer({
@@ -523,12 +763,15 @@ export const VideoPlayerOverlay: React.FC = () => {
 
       {/* Bottom Controls Bar */}
       <div
+        data-player-controls="true"
+        data-testid="player-osd"
+        data-osd-visible={String(osdVisible)}
         onClick={(e) => {
           e.stopPropagation();
           bumpControlsTimer();
         }}
         className={`relative z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3 sm:p-6 space-y-3 transition-opacity duration-200 ${
-          controlsVisible || !playing || drawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
         {/* Scrubber for VOD / Series */}
@@ -566,7 +809,9 @@ export const VideoPlayerOverlay: React.FC = () => {
             )}
 
             <button
+              ref={playPauseBtnRef}
               type="button"
+              tabIndex={0}
               data-focusable="true"
               data-testid="btn-player-playpause"
               onClick={togglePlay}
@@ -613,8 +858,12 @@ export const VideoPlayerOverlay: React.FC = () => {
                 setVolume(v);
                 setMuted(v === 0);
               }}
-              className="hidden sm:block w-24 accent-cyan-400"
+              className="tv-hide hidden sm:block w-24 accent-cyan-400"
             />
+          </div>
+
+          <div className="hidden xl:block text-xs font-semibold text-[#CBD5E1] px-2">
+            {playerRequest.mediaType === 'live' ? t.osdHintLive : t.osdHintVod}
           </div>
 
           {/* Pro Controls: Audio, Subtitles, Aspect, Sleep Timer, PiP */}
@@ -683,7 +932,7 @@ export const VideoPlayerOverlay: React.FC = () => {
                 type="button"
                 data-focusable="true"
                 onClick={() => void togglePiP()}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
+                className="tv-hide min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
               >
                 <PictureInPicture2 className="w-4 h-4" />
                 <span className="hidden sm:inline">{t.pip}</span>
@@ -695,7 +944,7 @@ export const VideoPlayerOverlay: React.FC = () => {
               data-focusable="true"
               data-testid="btn-player-fullscreen"
               onClick={() => void toggleFullscreen()}
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
+              className="tv-hide min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#162033] border border-[#2A3B5C] hover:bg-[#1E293B] text-xs font-bold text-white"
               aria-label={t.fullscreen}
               title={t.fullscreen}
             >
