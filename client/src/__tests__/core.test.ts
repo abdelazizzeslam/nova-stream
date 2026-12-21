@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('mpegts.js', () => ({
+  default: {
+    getFeatureList: () => ({ mseLivePlayback: false }),
+    Events: { ERROR: 'error' },
+    createPlayer: () => ({}),
+  },
+}));
 import {
   classifyXtreamError,
   cleanCredential,
@@ -25,6 +32,10 @@ import {
   resolveEffectiveProxyBase,
 } from '../utils/platform';
 import { generateDeviceId, sanitizePlaylistLabel } from '../services/device';
+import {
+  isLikelyUnsupportedCodecError,
+  shouldUseWebOsNativePlayback,
+} from '../components/Player/StreamVideo';
 import { useAppStore } from '../store/useAppStore';
 
 describe('Xtream URL Sanitizer', () => {
@@ -388,5 +399,108 @@ describe('LG webOS OOM Prevention: Lean Projections, Category LRU & Slim Persist
     expect(partialized.vodCategories).toBeUndefined();
     expect(partialized.seriesCategories).toBeUndefined();
     expect(partialized.epgByStreamId).toBeUndefined();
+  });
+});
+
+describe('LG webOS Native Playback First & Unsupported Codec Detection', () => {
+  it('prefers native <video> hardware playback on LG webOS for HLS before falling back to hls.js', () => {
+    // webOS HLS native-first even if canPlayType returns empty or non-empty
+    expect(
+      shouldUseWebOsNativePlayback({
+        isWebOs: true,
+        isHls: true,
+        isTs: false,
+        nativeHlsFailed: false,
+        canPlayNativeHls: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldUseWebOsNativePlayback({
+        isWebOs: true,
+        isHls: true,
+        isTs: false,
+        nativeHlsFailed: false,
+        canPlayNativeHls: false,
+      }),
+    ).toBe(true);
+
+    // After native playback fails, fall back to hls.js
+    expect(
+      shouldUseWebOsNativePlayback({
+        isWebOs: true,
+        isHls: true,
+        isTs: false,
+        nativeHlsFailed: true,
+        canPlayNativeHls: true,
+      }),
+    ).toBe(false);
+
+    // Non-webOS desktop browsers stay on hls.js path
+    expect(
+      shouldUseWebOsNativePlayback({
+        isWebOs: false,
+        isHls: true,
+        isTs: false,
+        nativeHlsFailed: false,
+        canPlayNativeHls: true,
+      }),
+    ).toBe(false);
+
+    // TS fallback streams use mpegts.js path
+    expect(
+      shouldUseWebOsNativePlayback({
+        isWebOs: true,
+        isHls: false,
+        isTs: true,
+        nativeHlsFailed: false,
+        canPlayNativeHls: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('detects unsupported codec/container errors for VOD movies and excludes live TV', () => {
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'vod',
+        rawUrl: 'http://provider.tv/movie/u/p/101.mkv',
+      }),
+    ).toBe(true);
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'episode',
+        rawUrl: 'http://provider.tv/series/u/p/202.mp4',
+        mediaErrorCode: 3,
+      }),
+    ).toBe(true);
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'vod',
+        rawUrl: 'http://provider.tv/movie/u/p/303.mp4',
+        mediaErrorCode: 4,
+      }),
+    ).toBe(true);
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'vod',
+        rawUrl: 'http://provider.tv/movie/u/p/404.mp4',
+        errorMessage: 'AC3 audio codec not supported',
+      }),
+    ).toBe(true);
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'vod',
+        rawUrl: 'http://provider.tv/movie/u/p/505.mp4',
+        mediaErrorCode: 2,
+        errorMessage: 'network error',
+      }),
+    ).toBe(false);
+    expect(
+      isLikelyUnsupportedCodecError({
+        mediaType: 'live',
+        rawUrl: 'http://provider.tv/live/u/p/1.ts',
+        mediaErrorCode: 4,
+        errorMessage: 'codec error',
+      }),
+    ).toBe(false);
   });
 });

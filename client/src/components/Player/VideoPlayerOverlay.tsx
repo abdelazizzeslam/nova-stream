@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Captions,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   List,
   Maximize,
   Maximize2,
@@ -11,6 +14,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Volume2,
@@ -25,10 +29,10 @@ import {
   formatDurationSeconds,
   resolveInitialStreamRoute,
 } from '../../utils/xtream';
-import { isDirectStandaloneApp } from '../../utils/platform';
+import { isDirectStandaloneApp, isWebOsApp } from '../../utils/platform';
 import { useKeyInterceptor } from '../../hooks/useSpatialNavigation';
 import { ListScrollControls } from '../Common/ListScrollControls';
-import { StreamVideo, type TrackOption } from './StreamVideo';
+import { StreamVideo, type StreamErrorDetails, type TrackOption } from './StreamVideo';
 
 export const VideoPlayerOverlay: React.FC = () => {
   const lang = useAppStore((s) => s.language);
@@ -75,6 +79,10 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [currentSubtitle, setCurrentSubtitle] = useState(-1);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [nextEpCountdown, setNextEpCountdown] = useState<number | null>(null);
+  const [playbackError, setPlaybackError] = useState<StreamErrorDetails | null>(null);
+  const [copiedVlcUrl, setCopiedVlcUrl] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const copiedTimerRef = useRef<number | null>(null);
   const [routeOverride, setRouteOverride] = useState<{
     key: string;
     route: StreamRoute;
@@ -100,10 +108,21 @@ export const VideoPlayerOverlay: React.FC = () => {
     setNextEpCountdown(null);
     setDrawerOpen(false);
     setControlsVisible(true);
+    setPlaybackError(null);
+    setCopiedVlcUrl(false);
     if (playerRequest) {
       setRouteOverride(null);
     }
-  }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode]);
+  }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode, retryNonce]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const bumpControlsTimer = useCallback(() => {
     setControlsVisible(true);
@@ -528,6 +547,41 @@ export const VideoPlayerOverlay: React.FC = () => {
     }
   };
 
+  const copyStreamUrlForVlc = useCallback(async () => {
+    if (!playerRequest?.rawUrl) return;
+    const url = playerRequest.rawUrl;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      // fall through to legacy textarea copy
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedVlcUrl(true);
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedVlcUrl(false), 2500);
+      addToast(t.streamUrlCopied, 'success');
+    }
+  }, [playerRequest?.rawUrl, addToast, t.streamUrlCopied]);
+
   const healthLabel =
     resolution.h >= 2160
       ? '4K UHD'
@@ -539,7 +593,7 @@ export const VideoPlayerOverlay: React.FC = () => {
             ? `${resolution.w}x${resolution.h}`
             : 'LIVE';
 
-  const osdVisible = controlsVisible || !playing || drawerOpen;
+  const osdVisible = controlsVisible || !playing || drawerOpen || Boolean(playbackError);
 
   return (
     <div
@@ -564,6 +618,7 @@ export const VideoPlayerOverlay: React.FC = () => {
         }}
       >
         <StreamVideo
+          key={`${playerRequest.id}:${playerRequest.rawUrl}:${retryNonce}`}
           rawUrl={playerRequest.rawUrl}
           fallbackTsUrl={playerRequest.fallbackTsUrl}
           mediaType={playerRequest.mediaType}
@@ -579,6 +634,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           onStateChange={(st) => {
             setPlaying(st.playing);
             setBuffering(st.buffering);
+            if (st.playing) setPlaybackError(null);
             setCurrentTime(st.currentTime);
             setDuration(st.duration);
             if (st.width > 0) setResolution({ w: st.width, h: st.height });
@@ -592,7 +648,16 @@ export const VideoPlayerOverlay: React.FC = () => {
           }}
           onEnded={handleEnded}
           onReconnectNotice={() => addToast(t.reconnecting, 'warning')}
-          onFatalError={() => addToast(t.reconnectFailed, 'error')}
+          onFatalError={(message, details) => {
+            setBuffering(false);
+            setPlaying(false);
+            const info: StreamErrorDetails = details ?? { message };
+            setPlaybackError(info);
+            addToast(
+              info.isUnsupportedCodec ? t.codecUnsupportedTitle : t.reconnectFailed,
+              'error',
+            );
+          }}
         />
       </div>
 
@@ -653,8 +718,14 @@ export const VideoPlayerOverlay: React.FC = () => {
             {streamRoute === 'direct' ? t.routeDirect : t.routeProxy}
           </span>
 
-          <span className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold">
-            {buffering ? 'BUFFERING' : healthLabel}
+          <span
+            className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${
+              playbackError
+                ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+            }`}
+          >
+            {playbackError ? 'ERROR' : buffering ? 'BUFFERING' : healthLabel}
           </span>
 
           {playerRequest.mediaType === 'live' && (
@@ -728,6 +799,73 @@ export const VideoPlayerOverlay: React.FC = () => {
             scrollRef={drawerScrollRef}
             contentKey={Math.min(60, liveStreams.length)}
           />
+        </div>
+      )}
+
+      {/* Playback / Unsupported-Codec Error Banner */}
+      {playbackError && (
+        <div
+          data-testid="player-error-banner"
+          onClick={(e) => e.stopPropagation()}
+          className="relative z-20 self-center glass-card-elevated rounded-2xl p-5 max-w-lg w-[calc(100%-2rem)] mx-4 border border-rose-500/40 bg-[#0B1220]/95 shadow-2xl space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm sm:text-base font-extrabold text-white">
+                {playbackError.isUnsupportedCodec
+                  ? t.codecUnsupportedTitle
+                  : t.reconnectFailed}
+              </h3>
+              {playerRequest.mediaType !== 'live' && (
+                <p className="text-xs leading-relaxed text-slate-300">
+                  {playbackError.isUnsupportedCodec
+                    ? t.codecUnsupportedHint
+                    : t.vodPlaybackFailedHint}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {playerRequest.mediaType !== 'live' && !isWebOsApp() && (
+              <button
+                type="button"
+                data-focusable="true"
+                data-testid="btn-copy-vlc-url"
+                onClick={() => void copyStreamUrlForVlc()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold"
+              >
+                {copiedVlcUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedVlcUrl ? t.copiedShort : t.copyStreamUrlVlc}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-focusable="true"
+              data-testid="btn-player-retry"
+              onClick={() => {
+                setPlaybackError(null);
+                setBuffering(true);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{t.retryPlayback}</span>
+            </button>
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={() => closePlayer()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 text-xs font-bold"
+            >
+              <X className="w-4 h-4" />
+              <span>{t.close}</span>
+            </button>
+          </div>
         </div>
       )}
 

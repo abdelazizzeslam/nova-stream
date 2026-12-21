@@ -7,12 +7,51 @@ import {
   resolveStreamUrl,
   shouldFallbackToProxy,
 } from '../../utils/xtream';
-import { isDirectStandaloneApp, resolveEffectiveProxyBase } from '../../utils/platform';
+import { isDirectStandaloneApp, isWebOsApp, resolveEffectiveProxyBase } from '../../utils/platform';
 import { useAppStore } from '../../store/useAppStore';
 
 export interface TrackOption {
   id: number;
   label: string;
+}
+
+export interface StreamErrorDetails {
+  message: string;
+  mediaErrorCode?: number;
+  isUnsupportedCodec?: boolean;
+  resolvedUrl?: string;
+}
+
+const UNSUPPORTED_CONTAINER_RE = /\.(mkv|avi|wmv|flv|m2ts|ts|divx|vob|mov)(\?|$)/i;
+const UNSUPPORTED_CODEC_MSG_RE = /codec|decode|format|not supported|demux|ac-?3|hevc|h\.?265|mkv/i;
+
+export function shouldUseWebOsNativePlayback(options: {
+  isWebOs: boolean;
+  isHls: boolean;
+  isTs: boolean;
+  nativeHlsFailed: boolean;
+  canPlayNativeHls: boolean;
+}): boolean {
+  return (
+    options.isWebOs &&
+    options.isHls &&
+    !options.isTs &&
+    !options.nativeHlsFailed &&
+    (options.canPlayNativeHls || options.isWebOs)
+  );
+}
+
+export function isLikelyUnsupportedCodecError(options: {
+  mediaType: 'live' | 'vod' | 'episode';
+  rawUrl: string;
+  mediaErrorCode?: number;
+  errorMessage?: string;
+}): boolean {
+  if (options.mediaType === 'live') return false;
+  if (options.mediaErrorCode === 3 || options.mediaErrorCode === 4) return true;
+  if (UNSUPPORTED_CONTAINER_RE.test(options.rawUrl || '')) return true;
+  if (options.errorMessage && UNSUPPORTED_CODEC_MSG_RE.test(options.errorMessage)) return true;
+  return false;
 }
 
 export interface StreamVideoProps {
@@ -46,7 +85,7 @@ export interface StreamVideoProps {
   }) => void;
   onEnded?: () => void;
   onReconnectNotice?: (attempt: number) => void;
-  onFatalError?: (message: string) => void;
+  onFatalError?: (message: string, details?: StreamErrorDetails) => void;
 }
 
 export const StreamVideo: React.FC<StreamVideoProps> = ({
@@ -101,44 +140,57 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     if (!video || !rawUrl) return;
 
     const native = isDirectStandaloneApp();
+    const webOs = isWebOsApp();
     const pageProtocol = typeof window !== 'undefined' ? window.location.protocol : 'http:';
-    activeRouteRef.current = resolveInitialStreamRoute(rawUrl, playbackMode, {
+    const initialRoute = resolveInitialStreamRoute(rawUrl, playbackMode, {
       isNative: native,
       pageProtocol,
     });
+    activeRouteRef.current = initialRoute;
     retriesRef.current = 0;
     fallbackUsedRef.current = false;
     didSeekResumeRef.current = false;
 
     let destroyed = false;
+    let isCleaningUp = false;
+    let nativeWebOsHlsFailed = false;
+    let usingNativeWebOsHls = false;
+    let hlsMediaErrorRecovered = false;
+    let lastResolvedUrl = rawUrl;
     let reconnectTimer: number | null = null;
 
     const cleanupEngines = () => {
-      if (reconnectTimer) {
-        window.clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      if (hlsRef.current) {
-        try {
-          hlsRef.current.destroy();
-        } catch {
-          // ignore
+      isCleaningUp = true;
+      try {
+        usingNativeWebOsHls = false;
+        if (reconnectTimer) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
         }
-        hlsRef.current = null;
-      }
-      if (mpegtsRef.current) {
-        try {
-          mpegtsRef.current.pause();
-          mpegtsRef.current.unload();
-          mpegtsRef.current.detachMediaElement();
-          mpegtsRef.current.destroy();
-        } catch {
-          // ignore
+        if (hlsRef.current) {
+          try {
+            hlsRef.current.destroy();
+          } catch {
+            // ignore
+          }
+          hlsRef.current = null;
         }
-        mpegtsRef.current = null;
+        if (mpegtsRef.current) {
+          try {
+            mpegtsRef.current.pause();
+            mpegtsRef.current.unload();
+            mpegtsRef.current.detachMediaElement();
+            mpegtsRef.current.destroy();
+          } catch {
+            // ignore
+          }
+          mpegtsRef.current = null;
+        }
+        video.removeAttribute('src');
+        video.load();
+      } finally {
+        isCleaningUp = false;
       }
-      video.removeAttribute('src');
-      video.load();
     };
 
     const safePlay = () => {
@@ -201,8 +253,15 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
 
       const effectiveProxyBase = resolveEffectiveProxyBase(customProxyBase);
       const resolvedUrl = resolveStreamUrl(targetRawUrl, route, effectiveProxyBase);
+      lastResolvedUrl = resolvedUrl;
       const isTs = forceTs || /\.ts(\?|$)/i.test(targetRawUrl);
       const isHls = !isTs && (/\.m3u8(\?|$)/i.test(targetRawUrl) || mediaType === 'live');
+      const canPlayNativeHls =
+        typeof video.canPlayType === 'function' &&
+        Boolean(
+          video.canPlayType('application/vnd.apple.mpegurl') ||
+            video.canPlayType('application/x-mpegURL'),
+        );
 
       if (isTs && mpegts.getFeatureList().mseLivePlayback) {
         const player = mpegts.createPlayer(
@@ -227,64 +286,106 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
             onReconnectNotice?.(retriesRef.current);
             reconnectTimer = window.setTimeout(() => attachSource(targetRawUrl, true), 1500);
           } else {
-            onFatalError?.('MPEG-TS stream error');
+            const message = 'MPEG-TS stream error';
+            onFatalError?.(message, {
+              message,
+              isUnsupportedCodec: isLikelyUnsupportedCodecError({
+                mediaType,
+                rawUrl: targetRawUrl,
+                errorMessage: message,
+              }),
+              resolvedUrl,
+            });
           }
         });
         safePlay();
         return;
       }
 
-      if (isHls && Hls.isSupported()) {
-        const hls = new Hls({
-          enableWorker: false,
-          lowLatencyMode: mediaType === 'live',
-          backBufferLength: 30,
-        });
-        hlsRef.current = hls;
-
-        onSelectTrackController?.({
-          setAudioTrack: (id: number) => {
-            if (hlsRef.current) hlsRef.current.audioTrack = id;
-          },
-          setSubtitleTrack: (id: number) => {
-            if (hlsRef.current) hlsRef.current.subtitleTrack = id;
-          },
-        });
-
-        hls.loadSource(resolvedUrl);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (isHls) {
+        // LG webOS TV: prefer native <video> hardware decoder first for smooth 4K HEVC playback
+        if (
+          shouldUseWebOsNativePlayback({
+            isWebOs: webOs,
+            isHls,
+            isTs,
+            nativeHlsFailed: nativeWebOsHlsFailed,
+            canPlayNativeHls,
+          })
+        ) {
+          usingNativeWebOsHls = true;
+          video.src = resolvedUrl;
+          video.load();
           safePlay();
-          emitState(false);
-        });
-        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => emitState());
-        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => emitState());
-        hls.on(Hls.Events.ERROR, (_ev, data) => {
-          if (!data.fatal || destroyed) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            if (trySmartProxyFallback(targetRawUrl, false)) return;
-            if (retriesRef.current < 3) {
-              retriesRef.current += 1;
-              onReconnectNotice?.(retriesRef.current);
-              reconnectTimer = window.setTimeout(() => {
-                if (!destroyed && hlsRef.current) {
-                  hlsRef.current.startLoad();
-                }
-              }, 1500);
+          return;
+        }
+
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: false,
+            lowLatencyMode: mediaType === 'live',
+            backBufferLength: 30,
+          });
+          hlsRef.current = hls;
+
+          onSelectTrackController?.({
+            setAudioTrack: (id: number) => {
+              if (hlsRef.current) hlsRef.current.audioTrack = id;
+            },
+            setSubtitleTrack: (id: number) => {
+              if (hlsRef.current) hlsRef.current.subtitleTrack = id;
+            },
+          });
+
+          hls.loadSource(resolvedUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            safePlay();
+            emitState(false);
+          });
+          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => emitState());
+          hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => emitState());
+          hls.on(Hls.Events.ERROR, (_ev, data) => {
+            if (!data.fatal || destroyed) return;
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaErrorRecovered) {
+              hlsMediaErrorRecovered = true;
+              hls.recoverMediaError();
               return;
             }
-          }
-          if (fallbackTsUrl && !fallbackUsedRef.current) {
-            fallbackUsedRef.current = true;
-            attachSource(fallbackTsUrl, true);
-            return;
-          }
-          onFatalError?.(data.details || 'HLS fatal error');
-        });
-        return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              if (trySmartProxyFallback(targetRawUrl, false)) return;
+              if (retriesRef.current < 3) {
+                retriesRef.current += 1;
+                onReconnectNotice?.(retriesRef.current);
+                reconnectTimer = window.setTimeout(() => {
+                  if (!destroyed && hlsRef.current) {
+                    hlsRef.current.startLoad();
+                  }
+                }, 1500);
+                return;
+              }
+            }
+            if (fallbackTsUrl && !fallbackUsedRef.current) {
+              fallbackUsedRef.current = true;
+              attachSource(fallbackTsUrl, true);
+              return;
+            }
+            const message = data.details || 'HLS fatal error';
+            onFatalError?.(message, {
+              message,
+              isUnsupportedCodec: isLikelyUnsupportedCodecError({
+                mediaType,
+                rawUrl: targetRawUrl,
+                errorMessage: message,
+              }),
+              resolvedUrl,
+            });
+          });
+          return;
+        }
       }
 
-      // Native playback (MP4, MKV, WebM, or Safari/Android native HLS)
+      // Native playback (MP4, MKV, WebM, or Safari/Android/webOS native HLS)
       video.src = resolvedUrl;
       video.load();
       safePlay();
@@ -303,27 +404,74 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     };
     const handleTimeUpdate = () => emitState(false);
     const handleWaiting = () => emitState(true);
-    const handlePlaying = () => emitState(false);
+    const handlePlaying = () => {
+      retriesRef.current = 0;
+      emitState(false);
+    };
     const handlePause = () => emitState(false);
     const handleEnded = () => {
       emitState(false);
       onEnded?.();
     };
     const handleVideoError = () => {
-      if (destroyed) return;
+      if (destroyed || isCleaningUp || hlsRef.current || mpegtsRef.current) return;
+      if (!video.getAttribute('src')) return;
+
       const curTarget = fallbackUsedRef.current && fallbackTsUrl ? fallbackTsUrl : rawUrl;
+      if (usingNativeWebOsHls) {
+        usingNativeWebOsHls = false;
+        // Keep hardware decoder via proxy fallback first on direct UA/CORS/redirect errors
+        if (trySmartProxyFallback(curTarget, false)) return;
+        nativeWebOsHlsFailed = true;
+        if (Hls.isSupported()) {
+          retriesRef.current = 0;
+          hlsMediaErrorRecovered = false;
+          attachSource(curTarget, false, initialRoute);
+          return;
+        }
+      }
+
       if (trySmartProxyFallback(curTarget, fallbackUsedRef.current)) return;
       if (fallbackTsUrl && !fallbackUsedRef.current) {
         fallbackUsedRef.current = true;
         attachSource(fallbackTsUrl, true);
         return;
       }
+
+      const mediaErrorCode = video.error?.code;
+      const errorMessage = video.error?.message || 'Video playback failed';
+      const isUnsupportedCodec = isLikelyUnsupportedCodecError({
+        mediaType,
+        rawUrl: curTarget,
+        mediaErrorCode,
+        errorMessage,
+      });
+
+      const isHardFormatError =
+        mediaErrorCode === 3 ||
+        (mediaErrorCode === 4 && /\.(mkv|avi|wmv|flv|m2ts|ts)(\?|$)/i.test(curTarget));
+
+      if (mediaType !== 'live' && !webOs && isHardFormatError) {
+        onFatalError?.(errorMessage, {
+          message: errorMessage,
+          mediaErrorCode,
+          isUnsupportedCodec: true,
+          resolvedUrl: lastResolvedUrl,
+        });
+        return;
+      }
+
       if (retriesRef.current < 3) {
         retriesRef.current += 1;
         onReconnectNotice?.(retriesRef.current);
         reconnectTimer = window.setTimeout(() => attachSource(rawUrl, fallbackUsedRef.current), 1500);
       } else {
-        onFatalError?.('Video playback failed');
+        onFatalError?.(errorMessage, {
+          message: errorMessage,
+          mediaErrorCode,
+          isUnsupportedCodec,
+          resolvedUrl: lastResolvedUrl,
+        });
       }
     };
 

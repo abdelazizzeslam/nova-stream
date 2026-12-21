@@ -1,8 +1,8 @@
+import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import type http from 'node:http';
 import { rewriteHlsManifest, sanitizeUpstreamUrl } from '../utils/hlsRewriter.js';
-import { createProxyApp } from '../app.js';
+import { createProxyApp, inferMediaContentType } from '../app.js';
 import { createMockXtreamApp } from '../../mock-xtream.js';
 
 describe('HLS Rewriter & Upstream Sanitizer', () => {
@@ -176,5 +176,126 @@ describe('Proxy Server Integration against Mock Xtream Server', () => {
     await fetch(`${proxyUrl}/api/pair/${created.code}/ack`, { method: 'POST' });
     const afterAck = await fetch(`${proxyUrl}/api/pair/${created.code}/status`);
     expect(afterAck.status).toBe(404);
+  });
+
+  it('infers media Content-Type accurately when upstream returns generic octet-stream', () => {
+    expect(inferMediaContentType('http://cdn.tv/movie/123.mkv?token=abc', 'application/octet-stream')).toBe(
+      'video/x-matroska',
+    );
+    expect(inferMediaContentType('http://cdn.tv/movie/123.mp4', '')).toBe('video/mp4');
+    expect(inferMediaContentType('http://cdn.tv/movie/123.mp4', 'video/mp4')).toBe('video/mp4');
+    expect(inferMediaContentType('http://cdn.tv/live/123.ts', 'binary/octet-stream')).toBe('video/mp2t');
+  });
+
+  it('follows chained 301->302->307 redirects while forwarding Range and returning 206 + inferred Content-Type', async () => {
+    const payload = Buffer.alloc(4096, 0x41);
+    let redirectServer: http.Server | null = null;
+    try {
+      redirectServer = await new Promise<http.Server>((resolve) => {
+        const srv = http.createServer((req, res) => {
+          const reqUrl = req.url || '/';
+          if (reqUrl === '/hop1') {
+            res.writeHead(301, { Location: '/hop2' });
+            res.end();
+            return;
+          }
+          if (reqUrl === '/hop2') {
+            res.writeHead(302, { Location: '/hop3' });
+            res.end();
+            return;
+          }
+          if (reqUrl === '/hop3') {
+            res.writeHead(307, { Location: '/final/movie.mkv?sig=xyz' });
+            res.end();
+            return;
+          }
+          if (reqUrl.startsWith('/final/movie.mkv') || reqUrl.startsWith('/final/movie.mp4')) {
+            const range = req.headers.range;
+            if (range) {
+              const m = /bytes=(\d+)-(\d*)/.exec(range);
+              const start = m ? Number(m[1]) : 0;
+              const end = m && m[2] ? Math.min(Number(m[2]), payload.length - 1) : payload.length - 1;
+              if (start >= payload.length || start > end) {
+                res.writeHead(416, {
+                  'Content-Range': `bytes */${payload.length}`,
+                  'Accept-Ranges': 'bytes',
+                });
+                res.end();
+                return;
+              }
+              const chunk = payload.subarray(start, end + 1);
+              res.writeHead(206, {
+                'Content-Type': 'application/octet-stream',
+                'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+                'Content-Length': String(chunk.length),
+                'Accept-Ranges': 'bytes',
+              });
+              if (req.method === 'HEAD') {
+                res.end();
+                return;
+              }
+              res.end(chunk);
+              return;
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(payload.length),
+              'Accept-Ranges': 'bytes',
+            });
+            res.end(req.method === 'HEAD' ? undefined : payload);
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+        srv.listen(0, '127.0.0.1', () => resolve(srv));
+      });
+      const rPort = (redirectServer.address() as AddressInfo).port;
+      const rOrigin = `http://127.0.0.1:${rPort}`;
+
+      // 301 -> 302 -> 307 -> .mkv 206 Partial Content
+      const mkvRes = await fetch(
+        `${proxyUrl}/api/stream?url=${encodeURIComponent(`${rOrigin}/hop1`)}`,
+        { headers: { Range: 'bytes=0-1023' } },
+      );
+      expect(mkvRes.status).toBe(206);
+      expect(mkvRes.headers.get('content-range')).toBe(`bytes 0-1023/${payload.length}`);
+      expect(mkvRes.headers.get('accept-ranges')).toBe('bytes');
+      expect(mkvRes.headers.get('content-length')).toBe('1024');
+      expect(mkvRes.headers.get('content-type')).toBe('video/x-matroska');
+      const mkvBuf = await mkvRes.arrayBuffer();
+      expect(mkvBuf.byteLength).toBe(1024);
+
+      // Direct .mp4 octet-stream inferred as video/mp4
+      const mp4Res = await fetch(
+        `${proxyUrl}/api/stream?url=${encodeURIComponent(`${rOrigin}/final/movie.mp4`)}`,
+        { headers: { Range: 'bytes=100-199' } },
+      );
+      expect(mp4Res.status).toBe(206);
+      expect(mp4Res.headers.get('content-type')).toBe('video/mp4');
+      expect(mp4Res.headers.get('content-length')).toBe('100');
+
+      // 416 Range Not Satisfiable forwarded cleanly
+      const badRangeRes = await fetch(
+        `${proxyUrl}/api/stream?url=${encodeURIComponent(`${rOrigin}/final/movie.mp4`)}`,
+        { headers: { Range: `bytes=${payload.length + 10}-${payload.length + 20}` } },
+      );
+      expect(badRangeRes.status).toBe(416);
+      expect(badRangeRes.headers.get('content-range')).toBe(`bytes */${payload.length}`);
+      expect(badRangeRes.headers.get('accept-ranges')).toBe('bytes');
+
+      // HEAD support returns headers with empty body
+      const headRes = await fetch(
+        `${proxyUrl}/api/stream?url=${encodeURIComponent(`${rOrigin}/hop1`)}`,
+        { method: 'HEAD', headers: { Range: 'bytes=0-1023' } },
+      );
+      expect(headRes.status).toBe(206);
+      expect(headRes.headers.get('content-type')).toBe('video/x-matroska');
+      expect(headRes.headers.get('content-range')).toBe(`bytes 0-1023/${payload.length}`);
+    } finally {
+      if (redirectServer) {
+        await new Promise<void>((r) => redirectServer!.close(() => r()));
+      }
+    }
   });
 });

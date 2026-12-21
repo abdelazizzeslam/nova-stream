@@ -55,6 +55,95 @@ const UPSTREAM_HEADERS: Record<string, string> = {
   Accept: '*/*',
 };
 
+const MAX_STREAM_REDIRECTS = 8;
+const STREAM_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+const MEDIA_CONTENT_TYPES: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.avi': 'video/x-msvideo',
+  '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
+  '.m3u8': 'application/vnd.apple.mpegurl; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.aac': 'audio/aac',
+};
+
+export function inferMediaContentType(urlStr: string, upstreamContentType: string): string {
+  const trimmed = (upstreamContentType || '').trim();
+  const baseType = trimmed.split(';')[0]?.trim().toLowerCase() || '';
+  if (
+    baseType &&
+    baseType !== 'application/octet-stream' &&
+    baseType !== 'binary/octet-stream' &&
+    baseType !== 'text/plain'
+  ) {
+    return trimmed;
+  }
+  try {
+    const pathname = new URL(urlStr).pathname.toLowerCase();
+    const ext = path.extname(pathname);
+    if (ext && MEDIA_CONTENT_TYPES[ext]) {
+      return MEDIA_CONTENT_TYPES[ext];
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return trimmed || 'application/octet-stream';
+}
+
+export async function fetchStreamWithRedirects(
+  initialUrl: string,
+  opts: {
+    method: 'GET' | 'HEAD';
+    headers: Record<string, string>;
+    signal: AbortSignal;
+  },
+): Promise<{ upstream: globalThis.Response; finalUrl: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_STREAM_REDIRECTS; hop++) {
+    const upstream = await fetch(currentUrl, {
+      method: opts.method,
+      headers: opts.headers,
+      signal: opts.signal,
+      redirect: 'manual',
+    });
+
+    if (!STREAM_REDIRECT_STATUSES.has(upstream.status)) {
+      return { upstream, finalUrl: currentUrl };
+    }
+
+    const location = upstream.headers.get('location');
+    if (!location || !location.trim()) {
+      return { upstream, finalUrl: currentUrl };
+    }
+
+    upstream.body?.cancel().catch(() => {});
+
+    if (hop >= MAX_STREAM_REDIRECTS) {
+      throw new Error(`Too many redirects (exceeded ${MAX_STREAM_REDIRECTS})`);
+    }
+
+    let nextParsed: URL;
+    try {
+      nextParsed = new URL(location.trim(), currentUrl);
+    } catch {
+      throw new Error('Invalid redirect URL');
+    }
+    if ((nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') || !nextParsed.hostname) {
+      throw new Error('Unsupported redirect protocol');
+    }
+    currentUrl = nextParsed.toString();
+  }
+
+  throw new Error(`Too many redirects (exceeded ${MAX_STREAM_REDIRECTS})`);
+}
+
 function redactUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
@@ -126,7 +215,12 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   const adminPassword =
     options.adminPassword !== undefined ? options.adminPassword : (process.env.ADMIN_PASSWORD || '');
 
-  app.use(cors({ origin: '*', exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'] }));
+  app.use(
+    cors({
+      origin: '*',
+      exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type'],
+    }),
+  );
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -354,8 +448,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   app.post('/api/m3u', handleM3u);
   app.get('/api/m3u', handleM3u);
 
-  // Streaming & media proxy with Range support + HLS manifest rewriting
-  app.get('/api/stream', async (req, res) => {
+  // Streaming & media proxy with Range support, redirect chasing + HLS manifest rewriting
+  const handleStream = async (req: Request, res: Response) => {
     const rawUrl = String(req.query.url ?? '');
     let targetUrl: string;
     try {
@@ -369,7 +463,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     let clientClosed = false;
     const connectTimer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     const safeTarget = redactUrl(targetUrl);
-    req.on('close', () => {
+    res.on('close', () => {
       clearTimeout(connectTimer);
       if (!res.writableEnded) {
         clientClosed = true;
@@ -379,20 +473,42 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
 
     const headers: Record<string, string> = {
       ...UPSTREAM_HEADERS,
+      'Accept-Encoding': 'identity',
     };
-    if (typeof req.headers.range === 'string') {
-      headers.Range = req.headers.range;
+    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      headers.Range = req.headers.range.trim();
+    }
+    if (typeof req.headers['if-range'] === 'string' && req.headers['if-range'].trim()) {
+      headers['If-Range'] = req.headers['if-range'].trim();
     }
 
+    const isHead = req.method === 'HEAD';
+
     try {
-      const upstream = await fetch(targetUrl, {
+      const { upstream, finalUrl } = await fetchStreamWithRedirects(targetUrl, {
+        method: isHead ? 'HEAD' : 'GET',
         headers,
         signal: controller.signal,
-        redirect: 'follow',
       });
       clearTimeout(connectTimer);
 
+      if (upstream.status === 416) {
+        res.status(416);
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type',
+        );
+        upstream.body?.cancel().catch(() => {});
+        res.end();
+        return;
+      }
+
       if (!upstream.ok && upstream.status !== 206) {
+        upstream.body?.cancel().catch(() => {});
         console.error(`[Proxy /api/stream] HTTP ${upstream.status} from ${safeTarget}`);
         res.status(upstream.status).json({
           error: `Stream returned HTTP ${upstream.status}`,
@@ -403,13 +519,22 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         return;
       }
 
-      const contentType = upstream.headers.get('content-type') || '';
-      const finalUrl = upstream.url || targetUrl;
+      const rawContentType = upstream.headers.get('content-type') || '';
       const isHls =
         /\.m3u8(\?|$)/i.test(finalUrl) ||
-        /mpegurl/i.test(contentType);
+        /\.m3u8(\?|$)/i.test(targetUrl) ||
+        /mpegurl/i.test(rawContentType);
 
       if (isHls) {
+        if (isHead) {
+          upstream.body?.cancel().catch(() => {});
+          res.status(200);
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.end();
+          return;
+        }
         const manifestText = await upstream.text();
         const rewritten = rewriteHlsManifest(manifestText, finalUrl, '/api/stream?url=');
         res.status(200);
@@ -421,21 +546,33 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       }
 
       res.status(upstream.status);
-      if (contentType) res.setHeader('Content-Type', contentType);
+      const resolvedContentType = inferMediaContentType(finalUrl, rawContentType);
+      if (resolvedContentType) res.setHeader('Content-Type', resolvedContentType);
       const contentLength = upstream.headers.get('content-length');
-      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const contentEncoding = upstream.headers.get('content-encoding');
+      if (contentLength && !contentEncoding) res.setHeader('Content-Length', contentLength);
       const contentRange = upstream.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
       const acceptRanges = upstream.headers.get('accept-ranges');
       res.setHeader('Accept-Ranges', acceptRanges || 'bytes');
+      const etag = upstream.headers.get('etag');
+      if (etag) res.setHeader('ETag', etag);
+      const lastModified = upstream.headers.get('last-modified');
+      if (lastModified) res.setHeader('Last-Modified', lastModified);
       res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Range, Accept-Ranges, Content-Length, Content-Type',
+      );
       res.setHeader('Cache-Control', 'no-store');
 
-      if (!upstream.body) {
+      if (isHead || !upstream.body) {
+        upstream.body?.cancel().catch(() => {});
         res.end();
         return;
       }
 
+      res.flushHeaders();
       const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream);
       try {
         await pipeline(nodeStream, res);
@@ -460,7 +597,10 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         res.end();
       }
     }
-  });
+  };
+
+  app.get('/api/stream', handleStream);
+  app.head('/api/stream', handleStream);
 
   // QR Code TV Login pairing endpoints
   app.post('/api/pair/create', (_req, res) => {
