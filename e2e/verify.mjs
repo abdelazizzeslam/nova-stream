@@ -219,7 +219,7 @@ async function run() {
     await page.getByTestId('movie-detail-modal').waitFor({ state: 'hidden' });
     await page.getByTestId('btn-nav-back').click();
 
-    // 6. Series -> Details -> Season tabs
+    // 6. Series -> Details -> Season tabs -> Play Episode
     await page.getByTestId('card-series').click();
     await page.getByTestId('series-card-3002').waitFor({ state: 'visible' });
     await page.getByTestId('series-card-3002').click();
@@ -227,6 +227,32 @@ async function run() {
     await page.getByTestId('season-tab-2').waitFor({ state: 'visible' });
     await page.getByTestId('season-tab-2').click();
     await page.getByTestId('episode-btn-1').waitFor({ state: 'visible' });
+    await page.getByTestId('episode-btn-1').click();
+    await page.getByTestId('video-player-overlay').waitFor({ state: 'visible' });
+
+    const seriesStats = await page.evaluate(async () => {
+      const video = document.querySelector('[data-testid="video-player-overlay"] video');
+      if (!video) return { found: false };
+      const deadline = Date.now() + 7000;
+      while (Date.now() < deadline) {
+        if (video.readyState >= 2) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return {
+        found: true,
+        readyState: video.readyState,
+        error: video.error ? video.error.code : null,
+      };
+    });
+    assert.equal(seriesStats.found, true, 'Series player <video> element must mount');
+    assert.equal(seriesStats.error, null, `Series video error: ${seriesStats.error}`);
+    assert.ok(
+      seriesStats.readyState >= 2,
+      `Series video readyState expected >=2, got ${seriesStats.readyState}`,
+    );
+
+    await page.getByTestId('btn-player-close').click();
+    await page.getByTestId('series-detail-modal').waitFor({ state: 'visible' });
     await page.getByTestId('btn-modal-close').click();
     await page.getByTestId('btn-nav-back').click();
 

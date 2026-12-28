@@ -151,11 +151,6 @@ function buildWebDirectCandidates(serverUrl: string): string[] {
     if (!port || port === '80') {
       push(`https://${parsed.hostname}${cleanPath}`);
     }
-  } else {
-    push(sanitized);
-    if (!port || port === '80') {
-      push(`https://${parsed.hostname}${cleanPath}`);
-    }
   }
   return candidates;
 }

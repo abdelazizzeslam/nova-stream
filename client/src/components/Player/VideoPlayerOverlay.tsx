@@ -279,6 +279,41 @@ export const VideoPlayerOverlay: React.FC = () => {
     [playerRequest],
   );
 
+  const copyStreamUrlForVlc = useCallback(async () => {
+    if (!playerRequest?.rawUrl) return;
+    const url = playerRequest.rawUrl;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      // fall through to legacy textarea copy
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedVlcUrl(true);
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedVlcUrl(false), 2500);
+      addToast(t.streamUrlCopied, 'success');
+    }
+  }, [playerRequest?.rawUrl, addToast, t.streamUrlCopied]);
+
   // Full-Screen LG TV Remote & Keyboard Interceptor
   useKeyInterceptor(Boolean(playerRequest), (e: KeyboardEvent) => {
     if (!playerRequest) return false;
@@ -546,41 +581,6 @@ export const VideoPlayerOverlay: React.FC = () => {
       setNextEpCountdown(10);
     }
   };
-
-  const copyStreamUrlForVlc = useCallback(async () => {
-    if (!playerRequest?.rawUrl) return;
-    const url = playerRequest.rawUrl;
-    let copied = false;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(url);
-        copied = true;
-      }
-    } catch {
-      // fall through to legacy textarea copy
-    }
-    if (!copied) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = url;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        copied = false;
-      }
-    }
-    if (copied) {
-      setCopiedVlcUrl(true);
-      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopiedVlcUrl(false), 2500);
-      addToast(t.streamUrlCopied, 'success');
-    }
-  }, [playerRequest?.rawUrl, addToast, t.streamUrlCopied]);
 
   const healthLabel =
     resolution.h >= 2160
