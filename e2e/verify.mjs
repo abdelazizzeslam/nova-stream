@@ -593,7 +593,7 @@ async function run() {
 
     // Mock heartbeat returning allowed: false -> AccessBlockedModal appears, then recovers when re-allowed
     let blockHeartbeat = true;
-    await devicePage.route('**/api/device/heartbeat', async (route) => {
+    await devicePage.route('**/api/device*/heartbeat', async (route) => {
       if (blockHeartbeat) {
         await route.fulfill({
           status: 200,

@@ -17,9 +17,13 @@ import { getLanIpv4Addresses } from './network.js';
 import {
   computeDeviceAccess,
   createSupabaseDeviceStoreFromEnv,
+  hostMatchesSubscription,
   normalizeAppVersion,
   normalizeDeviceId,
+  normalizeDeviceType,
   normalizePlatform,
+  normalizeSubscriptionHost,
+  normalizeSubscriptionUser,
   sanitizePlaylistLabel,
   signAdminToken,
   verifyAdminPassword,
@@ -395,26 +399,31 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     res.json({ lanIps: getLanIpv4Addresses(), port });
   });
 
-  // Xtream Codes player_api.php proxy (GET & POST)
-  const handleXtream = async (req: Request, res: Response) => {
-    const { serverUrl, username, password, action, params } = extractXtreamInputs(req);
-    if (!serverUrl.trim() || !username.trim() || !password.trim()) {
-      res.status(400).json({ error: 'Missing serverUrl, username, or password', code: 'BAD_REQUEST' });
-      return;
-    }
+  type XtreamQueryResult =
+    | { ok: true; data: unknown; resolvedBase: string }
+    | { ok: true; data: unknown; resolvedBase: null; authZero: true }
+    | { ok: false; status: number; code: string; error: string; detail: string; upstreamStatus?: number };
 
+  const queryXtreamUpstream = async (input: {
+    serverUrl: string;
+    username: string;
+    password: string;
+    action?: string;
+    params?: Record<string, string>;
+  }): Promise<XtreamQueryResult> => {
+    const action = input.action || '';
+    const params = input.params || {};
     let cleanBase: string;
     try {
-      cleanBase = sanitizeUpstreamUrl(serverUrl).replace(/\/player_api\.php$/i, '');
+      cleanBase = sanitizeUpstreamUrl(input.serverUrl).replace(/\/player_api\.php$/i, '');
     } catch (err) {
-      res.status(400).json({ error: (err as Error).message, code: 'INVALID_URL' });
-      return;
+      return { ok: false, status: 400, code: 'INVALID_URL', error: (err as Error).message, detail: (err as Error).message };
     }
 
     const candidateBases = buildXtreamCandidateBases(cleanBase);
     const search = new URLSearchParams();
-    search.set('username', username.trim());
-    search.set('password', password.trim());
+    search.set('username', input.username.trim());
+    search.set('password', input.password.trim());
     if (action) {
       search.set('action', action);
     }
@@ -471,7 +480,6 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           console.error(
             `[Proxy /api/xtream] ${info.code} for ${safeTarget} (UA=${userAgent.slice(0, 20)}): ${info.detail}`,
           );
-          // Connection/TLS failure is host/protocol level — move immediately to next candidate base
           break;
         }
 
@@ -548,9 +556,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
               'user_info' in authObj &&
               isXtreamAuthSuccess(authObj.user_info)
             ) {
-              res.setHeader('X-Xtream-Resolved-Base', candidateBase);
-              res.status(200).json(parsed);
-              return;
+              return { ok: true, data: parsed, resolvedBase: candidateBase };
             }
             if (
               authObj &&
@@ -566,9 +572,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
             continue;
           }
 
-          res.setHeader('X-Xtream-Resolved-Base', candidateBase);
-          res.status(200).json(parsed);
-          return;
+          return { ok: true, data: parsed, resolvedBase: candidateBase };
         } finally {
           clearTimeout(timer);
         }
@@ -576,8 +580,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     }
 
     if (lastAuthZero) {
-      res.status(200).json(lastAuthZero);
-      return;
+      return { ok: true, data: lastAuthZero, resolvedBase: null, authZero: true };
     }
 
     if (lastHttpBlocked) {
@@ -588,41 +591,74 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       console.error(
         `[Proxy /api/xtream] PROVIDER_BLOCKED (${statusOut}) for ${primarySafeTarget}: ${lastHttpBlocked.detail}`,
       );
-      res.status(statusOut).json({
-        error: 'Provider blocked cloud proxy or User-Agent',
+      return {
+        ok: false,
+        status: statusOut,
         code: 'PROVIDER_BLOCKED',
         upstreamStatus: lastHttpBlocked.status,
+        error: 'Provider blocked cloud proxy or User-Agent',
         detail: lastHttpBlocked.detail,
-      });
-      return;
+      };
     }
 
     if (lastInvalidJson) {
-      res.status(502).json({
-        error: 'Upstream returned malformed JSON',
+      return {
+        ok: false,
+        status: 502,
         code: 'INVALID_JSON',
         upstreamStatus: lastInvalidJson.status,
+        error: 'Upstream returned malformed JSON',
         detail: `Non-JSON response (HTTP ${lastInvalidJson.status}): ${lastInvalidJson.preview || '<empty>'}`,
-      });
-      return;
+      };
     }
 
     if (lastConnBlocked) {
       console.error(
         `[Proxy /api/xtream] PROVIDER_BLOCKED (502) for ${primarySafeTarget}: ${lastConnBlocked.detail}`,
       );
-      res.status(502).json({
-        error: 'Provider blocked cloud proxy or User-Agent',
+      return {
+        ok: false,
+        status: 502,
         code: 'PROVIDER_BLOCKED',
         upstreamStatus: lastConnBlocked.status,
+        error: 'Provider blocked cloud proxy or User-Agent',
         detail: lastConnBlocked.detail,
-      });
-      return;
+      };
     }
 
     const info = classifyFetchError(lastNetworkErr || new Error('Upstream server unreachable'));
     console.error(`[Proxy /api/xtream] ${info.code} (${info.status}) for ${primarySafeTarget}: ${info.detail}`);
-    res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
+    return {
+      ok: false,
+      status: info.status,
+      code: info.code,
+      error: info.message,
+      detail: info.detail,
+    };
+  };
+
+  // Xtream Codes player_api.php proxy (GET & POST)
+  const handleXtream = async (req: Request, res: Response) => {
+    const { serverUrl, username, password, action, params } = extractXtreamInputs(req);
+    if (!serverUrl.trim() || !username.trim() || !password.trim()) {
+      res.status(400).json({ error: 'Missing serverUrl, username, or password', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    const result = await queryXtreamUpstream({ serverUrl, username, password, action, params });
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        code: result.code,
+        ...(result.upstreamStatus !== undefined ? { upstreamStatus: result.upstreamStatus } : {}),
+        detail: result.detail,
+      });
+      return;
+    }
+    if (result.resolvedBase) {
+      res.setHeader('X-Xtream-Resolved-Base', result.resolvedBase);
+    }
+    res.status(200).json(result.data);
   };
 
   app.post('/api/xtream', handleXtream);
@@ -1086,8 +1122,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     res.json({ ok: true });
   });
 
-  // Privacy-safe Device ID registration & licensing heartbeat
-  app.post('/api/device/heartbeat', async (req, res) => {
+  // Privacy-safe Device ID registration, telemetry & licensing heartbeat
+  app.post(['/api/device/heartbeat', '/api/devices/heartbeat'], async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     const deviceId = normalizeDeviceId(body.device_id);
@@ -1097,8 +1133,18 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     }
 
     const platform = normalizePlatform(body.platform);
+    const deviceType = normalizeDeviceType(body.device_type, platform);
     const appVersion = normalizeAppVersion(body.app_version);
     const playlistLabel = sanitizePlaylistLabel(body.playlist_label);
+    const clearSubscription = body.clear_subscription === true;
+    // Privacy-safe: NEVER read, log, or persist plaintext IPTV passwords
+    const hasSubHost = 'subscription_host' in body;
+    const subscriptionHost = normalizeSubscriptionHost(body.subscription_host);
+    const hasSubUser = 'subscription_user' in body;
+    const subscriptionUser = normalizeSubscriptionUser(body.subscription_user);
+    const hasPlaylistName = 'playlist_name' in body;
+    const playlistName = sanitizePlaylistLabel(body.playlist_name);
+    const isPlaying = typeof body.is_playing === 'boolean' ? body.is_playing : false;
 
     if (!deviceStore) {
       res.json({
@@ -1106,6 +1152,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         status: 'active',
         expires_at: null,
         support_contact: '',
+        kicked: false,
       });
       return;
     }
@@ -1119,6 +1166,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       ]);
 
       let device: DeviceRecord | null = existing;
+      let kicked = false;
+      let kickRequestedAt: string | null = null;
 
       if (!device) {
         let initialStatus: DeviceStatus = 'active';
@@ -1133,8 +1182,14 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         const newRecord: DeviceRecord = {
           device_id: deviceId,
           platform,
+          device_type: deviceType,
           app_version: appVersion,
           playlist_label: playlistLabel,
+          subscription_host: clearSubscription ? null : subscriptionHost,
+          subscription_user: clearSubscription ? null : subscriptionUser,
+          playlist_name: clearSubscription ? null : (playlistName || playlistLabel),
+          is_playing: clearSubscription ? false : isPlaying,
+          kick_requested_at: null,
           status: initialStatus,
           expires_at: expiresAt,
           admin_note: null,
@@ -1151,10 +1206,19 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
             const patch: Partial<DeviceRecord> = {
               last_seen: nowIso,
               platform,
+              device_type: deviceType,
               app_version: appVersion,
+              is_playing: clearSubscription ? false : isPlaying,
             };
-            if (playlistLabel) {
-              patch.playlist_label = playlistLabel;
+            if (playlistLabel) patch.playlist_label = playlistLabel;
+            if (clearSubscription) {
+              patch.subscription_host = null;
+              patch.subscription_user = null;
+              patch.playlist_name = null;
+            } else {
+              if (subscriptionHost) patch.subscription_host = subscriptionHost;
+              if (subscriptionUser) patch.subscription_user = subscriptionUser;
+              if (playlistName) patch.playlist_name = playlistName;
             }
             device = (await deviceStore.updateDevice(deviceId, patch)) ?? retryExisting;
           } else {
@@ -1162,13 +1226,34 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           }
         }
       } else {
+        kicked = Boolean(device.kick_requested_at);
+        kickRequestedAt = device.kick_requested_at ?? null;
+
         const patch: Partial<DeviceRecord> = {
           last_seen: nowIso,
           platform,
+          device_type: deviceType,
           app_version: appVersion,
         };
         if (playlistLabel) {
           patch.playlist_label = playlistLabel;
+        }
+        if (kicked) {
+          patch.kick_requested_at = null;
+          patch.is_playing = false;
+          patch.subscription_host = null;
+          patch.subscription_user = null;
+          patch.playlist_name = null;
+        } else if (clearSubscription) {
+          patch.is_playing = false;
+          patch.subscription_host = null;
+          patch.subscription_user = null;
+          patch.playlist_name = null;
+        } else {
+          if ('is_playing' in body) patch.is_playing = isPlaying;
+          if (hasSubHost) patch.subscription_host = subscriptionHost;
+          if (hasSubUser) patch.subscription_user = subscriptionUser;
+          if (hasPlaylistName) patch.playlist_name = playlistName;
         }
         device = (await deviceStore.updateDevice(deviceId, patch)) ?? {
           ...device,
@@ -1182,6 +1267,8 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         status: device.status,
         expires_at: device.expires_at ?? null,
         support_contact: settings.support_contact || '',
+        kicked,
+        kick_requested_at: kickRequestedAt,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1191,6 +1278,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         status: 'active',
         expires_at: null,
         support_contact: '',
+        kicked: false,
       });
     }
   });
@@ -1243,16 +1331,26 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         (a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime(),
       );
       const now = new Date();
-      const onlineThresholdMs = now.getTime() - 5 * 60 * 1000;
+      const onlineThresholdMs = now.getTime() - 2 * 60 * 1000;
       let onlineNow = 0;
       let activeCount = 0;
       let blockedOrExpiredCount = 0;
+      let tvCount = 0;
+      let mobileCount = 0;
+      let desktopCount = 0;
+      let playingNow = 0;
 
       for (const d of sortedDevices) {
         const lastSeenMs = new Date(d.last_seen).getTime();
-        if (Number.isFinite(lastSeenMs) && lastSeenMs >= onlineThresholdMs) {
+        const isOnline = Number.isFinite(lastSeenMs) && lastSeenMs >= onlineThresholdMs;
+        if (isOnline) {
           onlineNow++;
+          if (d.is_playing) playingNow++;
         }
+        if (d.device_type === 'lg_tv' || d.device_type === 'android_tv') tvCount++;
+        else if (d.device_type === 'mobile') mobileCount++;
+        else desktopCount++;
+
         if (computeDeviceAccess(d, now)) {
           activeCount++;
         } else if (
@@ -1269,6 +1367,10 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           online_now: onlineNow,
           active: activeCount,
           blocked_or_expired: blockedOrExpiredCount,
+          tv_count: tvCount,
+          mobile_count: mobileCount,
+          desktop_count: desktopCount,
+          playing_now: playingNow,
         },
         settings,
         devices: sortedDevices,
@@ -1364,6 +1466,143 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       console.error(`[Admin Device Delete] Error for ${deviceId}: ${message}`);
       res.status(500).json({ error: 'Failed to delete device', code: 'INTERNAL_ERROR' });
     }
+  });
+
+  // Admin Device Instant Kick / Force Logout
+  app.post('/api/admin/devices/:device_id/kick', requireAdminAuth, async (req, res) => {
+    const deviceId = normalizeDeviceId(req.params.device_id);
+    if (!deviceId) {
+      res.status(400).json({ error: 'Invalid device_id', code: 'INVALID_DEVICE_ID' });
+      return;
+    }
+    try {
+      const updated = await deviceStore!.updateDevice(deviceId, {
+        kick_requested_at: new Date().toISOString(),
+        is_playing: false,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+        return;
+      }
+      res.json({ ok: true, device: updated });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Device Kick] Error for ${deviceId}: ${message}`);
+      res.status(500).json({ error: 'Failed to kick device', code: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // Admin Xtream Subscription Inspector (reuses hardened UA/protocol/redirect cascade, NEVER stores passwords)
+  app.post('/api/admin/inspect-subscription', requireAdminAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const serverUrl = String(body.serverUrl ?? '').trim();
+    const username = String(body.username ?? '').trim();
+    const password = String(body.password ?? '').trim();
+    if (!serverUrl || !username || !password) {
+      res.status(400).json({ error: 'Missing serverUrl, username, or password', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    const normalizedHost = normalizeSubscriptionHost(serverUrl);
+    if (!normalizedHost) {
+      res.status(400).json({ error: 'Invalid server URL', code: 'INVALID_URL' });
+      return;
+    }
+
+    const upstream = await queryXtreamUpstream({ serverUrl, username, password });
+    if (!upstream.ok) {
+      res.status(upstream.status).json({
+        error: upstream.error,
+        code: upstream.code,
+        ...(upstream.upstreamStatus !== undefined ? { upstreamStatus: upstream.upstreamStatus } : {}),
+        detail: upstream.detail,
+      });
+      return;
+    }
+
+    const payload = upstream.data as {
+      user_info?: {
+        auth?: unknown;
+        status?: unknown;
+        exp_date?: unknown;
+        active_cons?: unknown;
+        max_connections?: unknown;
+        is_trial?: unknown;
+        created_at?: unknown;
+      };
+    };
+    const userInfo = payload?.user_info || {};
+    const authenticated = isXtreamAuthSuccess(userInfo);
+    const statusStr = String(userInfo.status || (authenticated ? 'Active' : 'Disabled'));
+    const expSec =
+      userInfo.exp_date && userInfo.exp_date !== 'null' ? Number(userInfo.exp_date) : NaN;
+    const expIso =
+      Number.isFinite(expSec) && expSec > 0 ? new Date(expSec * 1000).toISOString() : null;
+    const expired =
+      statusStr.toLowerCase() === 'expired' ||
+      (Number.isFinite(expSec) && expSec > 0 && expSec * 1000 < Date.now());
+    const createdSec =
+      userInfo.created_at && userInfo.created_at !== 'null' ? Number(userInfo.created_at) : NaN;
+    const createdIso =
+      Number.isFinite(createdSec) && createdSec > 0
+        ? new Date(createdSec * 1000).toISOString()
+        : null;
+    const activeConsNum = Number(userInfo.active_cons ?? 0);
+    const maxConsRaw = userInfo.max_connections;
+    const maxConsNum =
+      maxConsRaw !== undefined && maxConsRaw !== null && maxConsRaw !== '' && Number.isFinite(Number(maxConsRaw))
+        ? Number(maxConsRaw)
+        : null;
+
+    const resolvedHost = normalizeSubscriptionHost(upstream.resolvedBase || serverUrl) || normalizedHost;
+    const allDevices = await deviceStore!.listDevices();
+    const userLower = username.toLowerCase();
+    const connectedDevices = allDevices
+      .filter((d) => {
+        if (!d.subscription_user || d.subscription_user.toLowerCase() !== userLower) return false;
+        return (
+          hostMatchesSubscription(d.subscription_host, resolvedHost) ||
+          hostMatchesSubscription(d.subscription_host, normalizedHost)
+        );
+      })
+      .sort((a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime());
+
+    const onlineThresholdMs = Date.now() - 2 * 60 * 1000;
+    let onlineNow = 0;
+    let tvCount = 0;
+    let mobileCount = 0;
+    let desktopCount = 0;
+    for (const d of connectedDevices) {
+      const ms = new Date(d.last_seen).getTime();
+      if (Number.isFinite(ms) && ms >= onlineThresholdMs) onlineNow++;
+      if (d.device_type === 'lg_tv' || d.device_type === 'android_tv') tvCount++;
+      else if (d.device_type === 'mobile') mobileCount++;
+      else desktopCount++;
+    }
+
+    res.json({
+      subscription: {
+        authenticated,
+        status: statusStr,
+        expired,
+        exp_date: expIso,
+        active_cons: Number.isFinite(activeConsNum) ? activeConsNum : 0,
+        max_connections: maxConsNum,
+        is_trial: String(userInfo.is_trial || '0') === '1',
+        created_at: createdIso,
+        normalized_host: resolvedHost,
+        username,
+        resolved_server_url: upstream.resolvedBase || serverUrl,
+      },
+      connected_summary: {
+        total: connectedDevices.length,
+        online_now: onlineNow,
+        tv_count: tvCount,
+        mobile_count: mobileCount,
+        desktop_count: desktopCount,
+      },
+      connected_devices: connectedDevices,
+    });
   });
 
   // Admin Global Settings Update

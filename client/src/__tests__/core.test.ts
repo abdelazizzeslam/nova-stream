@@ -38,7 +38,12 @@ import {
   isWebOsApp,
   resolveEffectiveProxyBase,
 } from '../utils/platform';
-import { generateDeviceId, sanitizePlaylistLabel } from '../services/device';
+import {
+  detectDeviceType,
+  extractSubscriptionHost,
+  generateDeviceId,
+  sanitizePlaylistLabel,
+} from '../services/device';
 import {
   isLikelyUnsupportedCodecError,
   shouldUseWebOsNativePlayback,
@@ -382,6 +387,27 @@ describe('Privacy-Safe Device ID & Playlist Label Sanitizer', () => {
     expect(sanitizePlaylistLabel('http://secret.tv:8080/get.php')).toBeUndefined();
     expect(sanitizePlaylistLabel('https://myhost.tv/player_api.php')).toBeUndefined();
     expect(sanitizePlaylistLabel('   ')).toBeUndefined();
+  });
+
+  it('detects device_type accurately and extracts normalized subscription host without secrets', () => {
+    expect(detectDeviceType({ isWebOs: true })).toBe('lg_tv');
+    expect(
+      detectDeviceType({ isWebOs: false, platformName: 'android', userAgent: 'Android TV Build/RTM1' }),
+    ).toBe('android_tv');
+    expect(
+      detectDeviceType({ isWebOs: false, platformName: 'android', userAgent: 'Dalvik/2.1.0 Android 13 Mobile' }),
+    ).toBe('mobile');
+    expect(
+      detectDeviceType({ isWebOs: false, platformName: 'web', userAgent: 'Mozilla/5.0 iPhone Mobile' }),
+    ).toBe('mobile');
+    expect(
+      detectDeviceType({ isWebOs: false, platformName: 'web', userAgent: 'Mozilla/5.0 Windows NT 10.0 Win64' }),
+    ).toBe('desktop');
+
+    expect(extractSubscriptionHost('https://Panel.TV:443/player_api.php?username=a&password=b')).toBe('panel.tv');
+    expect(extractSubscriptionHost('http://Panel.TV:8080/')).toBe('panel.tv:8080');
+    expect(extractSubscriptionHost('panel.tv:80')).toBe('panel.tv');
+    expect(extractSubscriptionHost('')).toBeNull();
   });
 });
 

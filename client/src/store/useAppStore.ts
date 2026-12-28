@@ -22,6 +22,7 @@ import type {
   WatchProgressEntry,
 } from '../types/iptv';
 import {
+  extractSubscriptionHost,
   getOrCreateDeviceId,
   resolveDeviceApiBase,
   sanitizePlaylistLabel,
@@ -999,9 +1000,13 @@ export const useAppStore = create<AppStore>()(
           get().addLiveHistory(req.liveStreamId);
         }
         set({ playerRequest: req });
+        void get().checkDeviceAccess();
       },
 
-      closePlayer: () => set({ playerRequest: null }),
+      closePlayer: () => {
+        set({ playerRequest: null });
+        void get().checkDeviceAccess();
+      },
 
       setSearchOpen: (open) => set({ searchOpen: open }),
 
@@ -1114,6 +1119,13 @@ export const useAppStore = create<AppStore>()(
           playlistLabelOverride !== undefined ? playlistLabelOverride : activeProfile?.customLabel,
         );
         const apiBase = resolveDeviceApiBase(state.pairingServerUrl, state.customProxyBase);
+        const subscriptionHost =
+          activeProfile?.type === 'xtream'
+            ? extractSubscriptionHost(activeProfile.serverUrl)
+            : null;
+        const subscriptionUser =
+          activeProfile?.type === 'xtream' ? activeProfile.username || null : null;
+        const playlistName = activeProfile?.name || activeProfile?.customLabel || null;
 
         set((prev) => ({
           deviceAccess: { ...prev.deviceAccess, checking: true },
@@ -1122,8 +1134,42 @@ export const useAppStore = create<AppStore>()(
         const result = await sendDeviceHeartbeat({
           deviceId: state.deviceId,
           playlistLabel: label,
+          subscriptionHost,
+          subscriptionUser,
+          playlistName,
+          isPlaying: Boolean(state.playerRequest),
+          clearSubscription: !activeProfile,
           apiBase,
         });
+
+        if (result.kicked) {
+          const kickedText =
+            state.language === 'ar'
+              ? 'تم تسجيل خروج هذا الجهاز من قِبل الإدارة. يرجى إعادة تسجيل الدخول.'
+              : 'This device was signed out by the administrator. Please sign in again.';
+          set((prev) => ({
+            playerRequest: null,
+            activeProfileId: null,
+            activeScreen: 'onboarding',
+            screenHistory: [],
+            liveCategories: [],
+            liveStreams: [],
+            vodCategories: [],
+            vodStreams: [],
+            seriesCategories: [],
+            series: [],
+            loadedCategoryKey: null,
+            deviceAccess: {
+              allowed: result.allowed,
+              status: result.status,
+              expires_at: result.expires_at,
+              support_contact: result.support_contact || prev.deviceAccess.support_contact,
+              checking: false,
+            },
+          }));
+          get().addToast(kickedText, 'warning');
+          return false;
+        }
 
         set((prev) => ({
           ...(result.allowed ? {} : { playerRequest: null }),

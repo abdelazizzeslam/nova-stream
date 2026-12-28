@@ -93,7 +93,7 @@ export const App: React.FC = () => {
     void checkDeviceAccess();
     const timer = window.setInterval(() => {
       void checkDeviceAccess();
-    }, 120_000);
+    }, 18_000);
     return () => window.clearInterval(timer);
   }, [pairCode, adminRoute, checkDeviceAccess]);
 

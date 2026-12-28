@@ -2,8 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createProxyApp } from '../app.js';
+import { createMockXtreamApp } from '../../mock-xtream.js';
 import {
   SupabaseDeviceStore,
+  packAdminNoteWithMeta,
+  unpackAdminNoteWithMeta,
   type AppSettingsRecord,
   type DeviceRecord,
   type DeviceStore,
@@ -305,6 +308,208 @@ describe('Device Registration, Licensing & Admin API', () => {
       expect(seenApiKey).toBe('sb_secret_test_key_value_123');
     } finally {
       await new Promise<void>((r) => mockPostgrest.close(() => r()));
+    }
+  });
+
+  it('tracks device_type & active subscription without passwords, supports instant kick, and inspects Xtream subscriptions', async () => {
+    // 1. Metadata pack/unpack round-trip preserves human note + telemetry
+    const packed = packAdminNoteWithMeta('Living room TV', {
+      device_type: 'lg_tv',
+      subscription_host: 'panel.tv:8080',
+      subscription_user: 'demo',
+      playlist_name: 'VIP Home',
+      is_playing: true,
+      kick_requested_at: '2026-12-28T19:00:00.000Z',
+    });
+    const unpacked = unpackAdminNoteWithMeta(packed);
+    expect(unpacked.admin_note).toBe('Living room TV');
+    expect(unpacked.meta).toEqual({
+      device_type: 'lg_tv',
+      subscription_host: 'panel.tv:8080',
+      subscription_user: 'demo',
+      playlist_name: 'VIP Home',
+      is_playing: true,
+      kick_requested_at: '2026-12-28T19:00:00.000Z',
+    });
+
+    // 2. Start local mock Xtream server for /api/admin/inspect-subscription
+    const mockXtreamServer = await new Promise<http.Server>((resolve) => {
+      const s = createMockXtreamApp().listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const mockPort = (mockXtreamServer.address() as AddressInfo).port;
+    const mockHostUrl = `http://127.0.0.1:${mockPort}`;
+
+    try {
+      const ctrlStore = new InMemoryDeviceStore();
+      const ctrlServer = await new Promise<http.Server>((resolve) => {
+        const s = createProxyApp({ deviceStore: ctrlStore, adminPassword: ADMIN_SECRET }).listen(
+          0,
+          '127.0.0.1',
+          () => resolve(s),
+        );
+      });
+      const ctrlUrl = `http://127.0.0.1:${(ctrlServer.address() as AddressInfo).port}`;
+
+      try {
+        // Register 3 devices of different types on same subscription (and attempt leaking password)
+        await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: 'CNV-AA22-BB33',
+            platform: 'LG webOS',
+            device_type: 'lg_tv',
+            app_version: '1.1.0',
+            subscription_host: mockHostUrl,
+            subscription_user: 'demo',
+            playlist_name: 'Salon TV',
+            password: 'MUST_NEVER_BE_STORED',
+            is_playing: true,
+          }),
+        });
+        await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: 'CNV-CC44-DD55',
+            platform: 'Android',
+            device_type: 'mobile',
+            app_version: '1.1.0',
+            subscription_host: `127.0.0.1:${mockPort}`,
+            subscription_user: 'demo',
+            playlist_name: 'My Phone',
+            is_playing: false,
+          }),
+        });
+        await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: 'CNV-EE66-FF77',
+            platform: 'Web',
+            device_type: 'desktop',
+            app_version: '1.1.0',
+            subscription_host: 'other.tv',
+            subscription_user: 'other',
+            is_playing: false,
+          }),
+        });
+
+        const storedTv = ctrlStore.devices.get('CNV-AA22-BB33') as unknown as Record<string, unknown>;
+        expect(storedTv.device_type).toBe('lg_tv');
+        expect(storedTv.subscription_host).toBe(`127.0.0.1:${mockPort}`);
+        expect(storedTv.subscription_user).toBe('demo');
+        expect(storedTv.is_playing).toBe(true);
+        expect(storedTv.password).toBeUndefined();
+
+        const loginRes = await fetch(`${ctrlUrl}/api/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: ADMIN_SECRET }),
+        });
+        const { token } = (await loginRes.json()) as { token: string };
+
+        // Overview counts TV / Mobile / Desktop accurately
+        const overviewRes = await fetch(`${ctrlUrl}/api/admin/overview`, {
+          headers: { 'x-admin-token': token },
+        });
+        const overview = (await overviewRes.json()) as {
+          stats: {
+            total: number;
+            online_now: number;
+            tv_count: number;
+            mobile_count: number;
+            desktop_count: number;
+            playing_now: number;
+          };
+        };
+        expect(overview.stats.total).toBe(3);
+        expect(overview.stats.tv_count).toBe(1);
+        expect(overview.stats.mobile_count).toBe(1);
+        expect(overview.stats.desktop_count).toBe(1);
+        expect(overview.stats.playing_now).toBe(1);
+
+        // Inspect subscription returns Xtream active_cons/max_connections + ONLY matching devices
+        const inspectRes = await fetch(`${ctrlUrl}/api/admin/inspect-subscription`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': token },
+          body: JSON.stringify({
+            serverUrl: mockHostUrl,
+            username: 'demo',
+            password: 'demo123',
+          }),
+        });
+        expect(inspectRes.status).toBe(200);
+        const inspect = (await inspectRes.json()) as {
+          subscription: {
+            authenticated: boolean;
+            status: string;
+            expired: boolean;
+            active_cons: number;
+            max_connections: number;
+          };
+          connected_summary: { total: number; tv_count: number; mobile_count: number; desktop_count: number };
+          connected_devices: DeviceRecord[];
+        };
+        expect(inspect.subscription.authenticated).toBe(true);
+        expect(inspect.subscription.status).toBe('Active');
+        expect(inspect.subscription.expired).toBe(false);
+        expect(inspect.subscription.max_connections).toBe(4);
+        expect(inspect.connected_summary.total).toBe(2);
+        expect(inspect.connected_summary.tv_count).toBe(1);
+        expect(inspect.connected_summary.mobile_count).toBe(1);
+        expect(inspect.connected_summary.desktop_count).toBe(0);
+        expect(inspect.connected_devices.map((d) => d.device_id).sort()).toEqual([
+          'CNV-AA22-BB33',
+          'CNV-CC44-DD55',
+        ]);
+
+        // Instant Kick -> next heartbeat receives kicked: true and clears session
+        const kickRes = await fetch(`${ctrlUrl}/api/admin/devices/CNV-AA22-BB33/kick`, {
+          method: 'POST',
+          headers: { 'x-admin-token': token },
+        });
+        expect(kickRes.status).toBe(200);
+
+        const hbKicked = (await (
+          await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              device_id: 'CNV-AA22-BB33',
+              platform: 'LG webOS',
+              device_type: 'lg_tv',
+              app_version: '1.1.0',
+              subscription_host: mockHostUrl,
+              subscription_user: 'demo',
+              is_playing: true,
+            }),
+          })
+        ).json()) as { kicked: boolean };
+        expect(hbKicked.kicked).toBe(true);
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.kick_requested_at).toBeNull();
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.is_playing).toBe(false);
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.subscription_host).toBeNull();
+
+        // Subsequent heartbeat reports kicked: false
+        const hbNext = (await (
+          await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              device_id: 'CNV-AA22-BB33',
+              platform: 'LG webOS',
+              device_type: 'lg_tv',
+              app_version: '1.1.0',
+            }),
+          })
+        ).json()) as { kicked: boolean };
+        expect(hbNext.kicked).toBe(false);
+      } finally {
+        await new Promise<void>((r) => ctrlServer.close(() => r()));
+      }
+    } finally {
+      await new Promise<void>((r) => mockXtreamServer.close(() => r()));
     }
   });
 });

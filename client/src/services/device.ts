@@ -16,6 +16,7 @@ const FORBIDDEN_URL_RE = /(?:https?:\/\/|player_api\.php|get\.php|xmltv\.php)/i;
 let memoryDeviceIdFallback: string | null = null;
 
 export type DevicePlatformLabel = 'LG webOS' | 'Android' | 'Web';
+export type DeviceType = 'lg_tv' | 'android_tv' | 'mobile' | 'desktop';
 export type DeviceLicenseStatus = 'active' | 'blocked' | 'pending';
 export type DefaultActivationMode = 'open' | 'trial' | 'locked';
 
@@ -24,14 +25,21 @@ export interface HeartbeatResult {
   status: DeviceLicenseStatus;
   expires_at: string | null;
   support_contact: string;
+  kicked: boolean;
   failedOpen: boolean;
 }
 
 export interface AdminDeviceRecord {
   device_id: string;
   platform: DevicePlatformLabel;
+  device_type: DeviceType;
   app_version: string;
   playlist_label: string | null;
+  subscription_host: string | null;
+  subscription_user: string | null;
+  playlist_name: string | null;
+  is_playing: boolean;
+  kick_requested_at: string | null;
   status: DeviceLicenseStatus;
   expires_at: string | null;
   admin_note: string | null;
@@ -52,9 +60,37 @@ export interface AdminOverviewResponse {
     online_now: number;
     active: number;
     blocked_or_expired: number;
+    tv_count: number;
+    mobile_count: number;
+    desktop_count: number;
+    playing_now: number;
   };
   settings: AdminSettingsRecord;
   devices: AdminDeviceRecord[];
+}
+
+export interface SubscriptionInspectResponse {
+  subscription: {
+    authenticated: boolean;
+    status: string;
+    expired: boolean;
+    exp_date: string | null;
+    active_cons: number;
+    max_connections: number | null;
+    is_trial: boolean;
+    created_at: string | null;
+    normalized_host: string;
+    username: string;
+    resolved_server_url: string;
+  };
+  connected_summary: {
+    total: number;
+    online_now: number;
+    tv_count: number;
+    mobile_count: number;
+    desktop_count: number;
+  };
+  connected_devices: AdminDeviceRecord[];
 }
 
 function randomChars(length: number): string {
@@ -124,6 +160,58 @@ export function getDevicePlatformLabel(): DevicePlatformLabel {
   return 'Web';
 }
 
+export function detectDeviceType(env?: {
+  isWebOs?: boolean;
+  platformName?: string;
+  userAgent?: string;
+}): DeviceType {
+  const isWebOs = env?.isWebOs ?? isWebOsApp();
+  if (isWebOs) return 'lg_tv';
+
+  const platformName = (env?.platformName ?? getPlatformName()).toLowerCase();
+  const ua =
+    env?.userAgent !== undefined
+      ? env.userAgent
+      : typeof navigator !== 'undefined'
+        ? navigator.userAgent || ''
+        : '';
+
+  if (/web0s|webos/i.test(ua)) return 'lg_tv';
+  if (/android tv|googletv|bravia|aft[a-z0-9]|smart-tv|smarttv|tizen|hbbtv|shield|mibox/i.test(ua)) {
+    return 'android_tv';
+  }
+  if (platformName === 'android' || platformName === 'ios') {
+    return 'mobile';
+  }
+  if (/android|iphone|ipad|ipod|mobile/i.test(ua)) {
+    return 'mobile';
+  }
+  return 'desktop';
+}
+
+export function extractSubscriptionHost(rawServerUrl?: string | null): string | null {
+  if (typeof rawServerUrl !== 'string') return null;
+  const cleaned = rawServerUrl.replace(INVISIBLE_AND_CONTROL_RE, '').trim();
+  if (!cleaned) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(cleaned) ? cleaned : `http://${cleaned}`;
+  const explicitPortMatch = /^https?:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/i.exec(withScheme);
+  const explicitPort = explicitPortMatch ? explicitPortMatch[1] : '';
+  try {
+    const parsed = new URL(withScheme);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const port = parsed.port || explicitPort;
+    const isDefault =
+      (parsed.protocol === 'http:' && port === '80') ||
+      (parsed.protocol === 'https:' && port === '443');
+    return (port && !isDefault ? `${host}:${port}` : host).slice(0, 120);
+  } catch {
+    return null;
+  }
+}
+
 export function resolveDeviceApiBase(
   pairingServerUrl?: string,
   customProxyBase?: string,
@@ -152,6 +240,11 @@ export function resolveDeviceApiBase(
 export async function sendDeviceHeartbeat(options: {
   deviceId: string;
   playlistLabel?: string;
+  subscriptionHost?: string | null;
+  subscriptionUser?: string | null;
+  playlistName?: string | null;
+  isPlaying?: boolean;
+  clearSubscription?: boolean;
   apiBase: string | null;
   timeoutMs?: number;
 }): Promise<HeartbeatResult> {
@@ -160,6 +253,7 @@ export async function sendDeviceHeartbeat(options: {
     status: 'active',
     expires_at: null,
     support_contact: '',
+    kicked: false,
     failedOpen: true,
   };
 
@@ -167,20 +261,45 @@ export async function sendDeviceHeartbeat(options: {
     return failOpenResult;
   }
 
-  const endpoint = `${options.apiBase.replace(/\/+$/, '')}/api/device/heartbeat`;
+  const endpoint = `${options.apiBase.replace(/\/+$/, '')}/api/devices/heartbeat`;
   const cleanLabel = sanitizePlaylistLabel(options.playlistLabel);
+  const cleanPlaylistName = sanitizePlaylistLabel(options.playlistName);
+  const cleanSubHost = extractSubscriptionHost(options.subscriptionHost);
+  const cleanSubUser =
+    typeof options.subscriptionUser === 'string' && !FORBIDDEN_URL_RE.test(options.subscriptionUser)
+      ? options.subscriptionUser.replace(INVISIBLE_AND_CONTROL_RE, '').trim().slice(0, 64) || null
+      : null;
+
   const payload: {
     device_id: string;
     platform: DevicePlatformLabel;
+    device_type: DeviceType;
     app_version: string;
     playlist_label?: string;
+    playlist_name?: string | null;
+    subscription_host?: string | null;
+    subscription_user?: string | null;
+    is_playing: boolean;
+    clear_subscription?: boolean;
   } = {
     device_id: options.deviceId,
     platform: getDevicePlatformLabel(),
+    device_type: detectDeviceType(),
     app_version: APP_VERSION,
+    is_playing: Boolean(options.isPlaying),
   };
   if (cleanLabel) {
     payload.playlist_label = cleanLabel;
+  }
+  if (options.clearSubscription) {
+    payload.clear_subscription = true;
+    payload.subscription_host = null;
+    payload.subscription_user = null;
+    payload.playlist_name = null;
+  } else {
+    if (cleanSubHost) payload.subscription_host = cleanSubHost;
+    if (cleanSubUser) payload.subscription_user = cleanSubUser;
+    if (cleanPlaylistName) payload.playlist_name = cleanPlaylistName;
   }
 
   const timeoutMs = options.timeoutMs ?? 8000;
@@ -218,6 +337,7 @@ export async function sendDeviceHeartbeat(options: {
       status,
       expires_at: typeof data.expires_at === 'string' ? data.expires_at : null,
       support_contact: typeof data.support_contact === 'string' ? data.support_contact : '',
+      kicked: Boolean(data.kicked),
       failedOpen: false,
     };
   } catch {
@@ -321,6 +441,54 @@ export async function deleteAdminDevice(
     const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
     throw new Error(data.code || data.error || `HTTP ${res.status}`);
   }
+}
+
+export async function kickAdminDevice(
+  token: string,
+  deviceId: string,
+  apiBase = '',
+): Promise<AdminDeviceRecord> {
+  const res = await fetch(
+    adminEndpoint(`/api/admin/devices/${encodeURIComponent(deviceId)}/kick`, apiBase),
+    {
+      method: 'POST',
+      headers: { 'x-admin-token': token },
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    device?: AdminDeviceRecord;
+    error?: string;
+    code?: string;
+  };
+  if (!res.ok || !data.device) {
+    throw new Error(data.code || data.error || `HTTP ${res.status}`);
+  }
+  return data.device;
+}
+
+export async function inspectAdminSubscription(
+  token: string,
+  payload: { serverUrl: string; username: string; password: string },
+  apiBase = '',
+): Promise<SubscriptionInspectResponse> {
+  const res = await fetch(adminEndpoint('/api/admin/inspect-subscription', apiBase), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-token': token,
+    },
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<SubscriptionInspectResponse> & {
+    error?: string;
+    code?: string;
+    detail?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.code || data.detail || data.error || `HTTP ${res.status}`);
+  }
+  return data as SubscriptionInspectResponse;
 }
 
 export async function patchAdminSettings(
