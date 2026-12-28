@@ -7,21 +7,28 @@ vi.mock('mpegts.js', () => ({
   },
 }));
 import {
+  buildXtreamCandidateBases,
   classifyXtreamError,
   cleanCredential,
   decodeBase64Utf8,
   isProtocolCompatible,
   isSubscriptionExpired,
+  isXtreamAuthFailed,
+  isXtreamAuthSuccess,
+  normalizeServerUrl,
+  parseXtreamJson,
   projectLiveStream,
   projectSeriesItem,
   projectVodStream,
   resolveInitialStreamRoute,
+  resolveSessionServerUrl,
   resolveStreamUrl,
   sanitizeM3uUrl,
   sanitizeServerUrl,
   shouldFallbackToProxy,
   sortRecentlyAdded,
 } from '../utils/xtream';
+import { authenticateXtream } from '../services/api';
 import { fuzzyMatch, normalizeArabic } from '../utils/arabicSearch';
 import { parseM3uPlaylist } from '../utils/m3uParser';
 import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
@@ -67,6 +74,33 @@ describe('Xtream URL Sanitizer', () => {
     expect(sanitizeServerUrl('https://w4k.live:8443/')).toBe('https://w4k.live:8443');
   });
 
+  it('preserves explicit https:// and explicit ports (:80, :443, :8080) without downgrading', () => {
+    expect(normalizeServerUrl('https://panel.tv')).toBe('https://panel.tv');
+    expect(normalizeServerUrl('https://panel.tv:443/')).toBe('https://panel.tv:443');
+    expect(normalizeServerUrl('http://panel.tv:80/')).toBe('http://panel.tv:80');
+    expect(normalizeServerUrl('http://panel.tv:8080/player_api.php')).toBe('http://panel.tv:8080');
+    expect(normalizeServerUrl('panel.tv:443')).toBe('https://panel.tv:443');
+    expect(normalizeServerUrl('panel.tv:80')).toBe('http://panel.tv:80');
+    expect(buildXtreamCandidateBases('http://panel.tv:80')).toEqual([
+      'http://panel.tv:80',
+      'https://panel.tv',
+      'http://panel.tv',
+    ]);
+    expect(buildXtreamCandidateBases('https://panel.tv:443')).toEqual([
+      'https://panel.tv:443',
+      'https://panel.tv',
+      'http://panel.tv',
+    ]);
+    expect(buildXtreamCandidateBases('https://panel.tv')).toEqual([
+      'https://panel.tv',
+      'http://panel.tv',
+    ]);
+    expect(buildXtreamCandidateBases('http://panel.tv')).toEqual([
+      'http://panel.tv',
+      'https://panel.tv',
+    ]);
+  });
+
   it('throws on empty or invalid URLs', () => {
     expect(() => sanitizeServerUrl('')).toThrow();
     expect(() => sanitizeServerUrl('ftp://bad.host')).toThrow();
@@ -109,13 +143,117 @@ describe('Xtream Error Handling & Expiration', () => {
     ).toBe(false);
   });
 
-  it('classifies unauthorized, expired, malformed JSON, and timeout errors', () => {
-    expect(classifyXtreamError(null, { auth: 0 }).code).toBe('UNAUTHORIZED');
+  it('classifies invalid credentials, provider blocks, expired, malformed JSON, and timeout errors', () => {
+    expect(classifyXtreamError(null, { auth: 0 }).code).toBe('INVALID_CREDENTIALS');
+    expect(classifyXtreamError(null, { auth: '0' }).code).toBe('INVALID_CREDENTIALS');
     expect(classifyXtreamError(null, { auth: 1, status: 'Expired' }).code).toBe('EXPIRED');
     expect(classifyXtreamError({ code: 'INVALID_JSON', message: 'bad json' }).code).toBe(
       'INVALID_JSON',
     );
     expect(classifyXtreamError({ code: 'TIMEOUT', message: 'timed out' }).code).toBe('TIMEOUT');
+    const blocked = classifyXtreamError({
+      code: 'PROVIDER_BLOCKED',
+      message: 'HTTP 403',
+      upstreamStatus: 403,
+    });
+    expect(blocked.code).toBe('PROVIDER_BLOCKED');
+    expect(blocked.upstreamStatus).toBe(403);
+    expect(classifyXtreamError({ message: 'Upstream returned HTTP 403' }).code).toBe(
+      'PROVIDER_BLOCKED',
+    );
+    expect(classifyXtreamError({ message: 'HTTP 451 Unavailable' }).code).toBe('PROVIDER_BLOCKED');
+  });
+
+  it('parses BOM/noisy JSON, rejects Cloudflare HTML, handles auth:"1"/true, and normalizes session URL from server_info', () => {
+    expect(
+      parseXtreamJson('\uFEFFWarning: noise\n{"user_info":{"auth":"1","status":"Active"}} trailing'),
+    ).toEqual({ user_info: { auth: '1', status: 'Active' } });
+    expect(() =>
+      parseXtreamJson('<!DOCTYPE html><html><body><script>var a={"x":1};</script>Just a moment</body></html>'),
+    ).toThrow();
+
+    expect(isXtreamAuthSuccess({ auth: 1 })).toBe(true);
+    expect(isXtreamAuthSuccess({ auth: '1' })).toBe(true);
+    expect(isXtreamAuthSuccess({ auth: true })).toBe(true);
+    expect(isXtreamAuthSuccess({ auth: 0 })).toBe(false);
+    expect(isXtreamAuthFailed({ auth: 0 })).toBe(true);
+    expect(isXtreamAuthFailed({ auth: '0' })).toBe(true);
+    expect(isXtreamAuthFailed({ auth: false })).toBe(true);
+    expect(isXtreamAuthFailed({ auth: '1' })).toBe(false);
+
+    expect(
+      resolveSessionServerUrl('http://panel.tv:80', {
+        url: 'panel.tv',
+        port: '80',
+        https_port: '443',
+        server_protocol: 'https',
+      }),
+    ).toBe('https://panel.tv');
+    // Never downgrade a working HTTPS session
+    expect(
+      resolveSessionServerUrl('https://panel.tv', {
+        url: 'panel.tv',
+        port: '80',
+        server_protocol: 'http',
+      }),
+    ).toBe('https://panel.tv');
+    // Preserve loopback host/port for mock server & local dev
+    expect(
+      resolveSessionServerUrl('http://127.0.0.1:54321', {
+        url: '127.0.0.1',
+        port: '3002',
+        server_protocol: 'http',
+      }),
+    ).toBe('http://127.0.0.1:54321');
+  });
+
+  it('tries direct browser fetch FIRST on HTTPS web hosts and falls back to /api/xtream on failure', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:' },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    });
+    try {
+      // Case 1: Direct HTTPS panel succeeds -> never hits /api/xtream
+      fetchSpy.mockResolvedValueOnce(
+        new Response('{"user_info":{"auth":"1","status":"Active"}}', { status: 200 }),
+      );
+      const directRes = await authenticateXtream('https://panel-direct.tv', 'u', 'p');
+      expect(directRes.user_info.auth).toBe('1');
+      expect(directRes.resolvedServerUrl).toBe('https://panel-direct.tv');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0][0])).toContain(
+        'https://panel-direct.tv/player_api.php?',
+      );
+
+      // Case 2: Direct fails with CORS -> falls back to /api/xtream and surfaces PROVIDER_BLOCKED
+      fetchSpy.mockReset();
+      fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: 'Provider blocked cloud proxy or User-Agent',
+            code: 'PROVIDER_BLOCKED',
+            upstreamStatus: 403,
+            detail: 'Upstream returned HTTP 403',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await expect(authenticateXtream('https://panel-blocked.tv', 'u', 'p')).rejects.toMatchObject({
+        code: 'PROVIDER_BLOCKED',
+        upstreamStatus: 403,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(String(fetchSpy.mock.calls[0][0])).toContain(
+        'https://panel-blocked.tv/player_api.php?',
+      );
+      expect(String(fetchSpy.mock.calls[1][0])).toBe('/api/xtream');
+    } finally {
+      vi.unstubAllGlobals();
+      fetchSpy.mockRestore();
+    }
   });
 });
 

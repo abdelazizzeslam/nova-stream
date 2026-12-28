@@ -4,6 +4,7 @@
  */
 
 const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const EXPLICIT_PORT_RE = /^https?:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/i;
 
 export function sanitizeUpstreamUrl(raw: string): string {
   let trimmed = (raw ?? '')
@@ -23,7 +24,17 @@ export function sanitizeUpstreamUrl(raw: string): string {
   const hasExplicitScheme =
     /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(trimmed) ||
     /^(javascript|data|file|ftp|mailto):/i.test(trimmed);
-  const withProtocol = hasExplicitScheme ? trimmed : `http://${trimmed}`;
+  let withProtocol: string;
+  if (hasExplicitScheme) {
+    withProtocol = trimmed;
+  } else {
+    const barePortMatch = /^(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/.exec(trimmed);
+    const defaultScheme = barePortMatch && barePortMatch[1] === '443' ? 'https://' : 'http://';
+    withProtocol = `${defaultScheme}${trimmed}`;
+  }
+  const explicitPortMatch = EXPLICIT_PORT_RE.exec(withProtocol);
+  const explicitPort = explicitPortMatch ? explicitPortMatch[1] : '';
+
   let parsed: URL;
   try {
     parsed = new URL(withProtocol);
@@ -33,8 +44,13 @@ export function sanitizeUpstreamUrl(raw: string): string {
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
     throw new Error('Only http and https URLs are supported');
   }
-  // Remove trailing slash on root paths unless query/path needs it
-  return parsed.toString().replace(/\/+$/, '');
+  const hostWithPort =
+    parsed.port || !explicitPort ? parsed.host : `${parsed.hostname}:${explicitPort}`;
+  const pathPart = parsed.pathname === '/' && !parsed.search && !parsed.hash ? '' : parsed.pathname;
+  return `${parsed.protocol}//${hostWithPort}${pathPart}${parsed.search}${parsed.hash}`.replace(
+    /\/+$/,
+    '',
+  );
 }
 
 const URI_ATTR_REGEX = /URI="([^"]+)"/g;

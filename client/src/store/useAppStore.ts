@@ -51,9 +51,13 @@ import { categoryItemLru } from '../services/categoryLru';
 import {
   classifyXtreamError,
   cleanCredential,
+  isSubscriptionExpired,
+  isXtreamAuthFailed,
+  isXtreamAuthSuccess,
   projectLiveStream,
   projectSeriesItem,
   projectVodStream,
+  resolveSessionServerUrl,
   sanitizeM3uUrl,
   sanitizeServerUrl,
   sortRecentlyAdded,
@@ -346,20 +350,38 @@ export const useAppStore = create<AppStore>()(
           const cleanPass = cleanCredential(password);
           const cleanName = cleanCredential(name || '');
           if (!cleanUser || !cleanPass) {
-            const err: AppError = { code: 'UNAUTHORIZED', message: 'Missing username or password' };
+            const err: AppError = { code: 'INVALID_CREDENTIALS', message: 'Missing username or password' };
             set({ isSyncing: false, syncError: err });
             return { ok: false, error: err };
           }
 
           const auth = await authenticateXtream(cleanUrl, cleanUser, cleanPass, proxyBase);
-          const authErr = classifyXtreamError(null, auth?.user_info);
-          if (Number(auth?.user_info?.auth) === 0 || authErr.code === 'EXPIRED') {
+          if (!auth || typeof auth !== 'object' || !auth.user_info) {
+            const err: AppError = { code: 'INVALID_JSON', message: 'Missing user_info in Xtream response' };
+            set({ isSyncing: false, syncError: err });
+            return { ok: false, error: err };
+          }
+          if (isXtreamAuthFailed(auth.user_info) || isSubscriptionExpired(auth.user_info)) {
+            const authErr = classifyXtreamError(null, auth.user_info);
             set({ isSyncing: false, syncError: authErr });
             return { ok: false, error: authErr };
           }
+          if (!isXtreamAuthSuccess(auth.user_info)) {
+            const err: AppError = { code: 'INVALID_JSON', message: 'Invalid Xtream auth payload' };
+            set({ isSyncing: false, syncError: err });
+            return { ok: false, error: err };
+          }
+
+          const effectiveUrl = resolveSessionServerUrl(
+            auth.resolvedServerUrl || cleanUrl,
+            auth.server_info,
+          );
 
           const existing = get().profiles.find(
-            (p) => p.type === 'xtream' && p.serverUrl === cleanUrl && p.username === cleanUser,
+            (p) =>
+              p.type === 'xtream' &&
+              p.username === cleanUser &&
+              (p.serverUrl === effectiveUrl || p.serverUrl === cleanUrl),
           );
           const id = existing?.id || `xt-${Date.now().toString(36)}`;
           const customLabel = sanitizePlaylistLabel(cleanName);
@@ -368,7 +390,7 @@ export const useAppStore = create<AppStore>()(
             name: cleanName || cleanUser,
             ...(customLabel ? { customLabel } : {}),
             type: 'xtream',
-            serverUrl: cleanUrl,
+            serverUrl: effectiveUrl,
             username: cleanUser,
             password: cleanPass,
             userInfo: auth.user_info,

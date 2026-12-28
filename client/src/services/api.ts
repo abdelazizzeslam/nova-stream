@@ -11,12 +11,32 @@ import type {
   XtreamAuthResponse,
 } from '../types/iptv';
 import {
+  DEFAULT_WEBOS_BACKEND_URL,
   directHttpGet,
   isNativePlatform,
   isWebOsApp,
   resolveEffectiveProxyBase,
 } from '../utils/platform';
-import { sanitizeServerUrl } from '../utils/xtream';
+import {
+  XTREAM_USER_AGENTS,
+  buildXtreamCandidateBases,
+  isBlockedHtmlResponse,
+  isXtreamAuthFailed,
+  isXtreamAuthSuccess,
+  parseXtreamJson,
+  sanitizeServerUrl,
+} from '../utils/xtream';
+
+const webDirectCapableOrigins = new Set<string>();
+const webDirectFailedOrigins = new Set<string>();
+
+function getOriginKey(urlStr: string): string {
+  try {
+    return new URL(urlStr).origin.toLowerCase();
+  } catch {
+    return urlStr.toLowerCase();
+  }
+}
 
 function apiEndpoint(path: string, customProxyBase?: string): string {
   const base = resolveEffectiveProxyBase(customProxyBase);
@@ -34,47 +54,67 @@ async function postProxyJson<T>(
     body: JSON.stringify(body),
   });
 
+  const resolvedBase = res.headers?.get?.('x-xtream-resolved-base') || '';
   const text = await res.text();
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
+    if (res.status === 403 || res.status === 451) {
+      throw {
+        code: 'PROVIDER_BLOCKED',
+        message: `HTTP ${res.status}`,
+        upstreamStatus: res.status,
+      };
+    }
     throw { code: 'INVALID_JSON', message: 'Invalid JSON response' };
   }
 
   if (!res.ok) {
-    const errObj = data as { code?: string; error?: string; detail?: string };
-    throw {
-      code: errObj?.code || (res.status === 401 ? 'UNAUTHORIZED' : 'UNREACHABLE'),
-      message: errObj?.detail || errObj?.error || `HTTP ${res.status}`,
+    const errObj = data as {
+      code?: string;
+      error?: string;
+      detail?: string;
+      upstreamStatus?: number;
     };
+    throw {
+      code:
+        errObj?.code ||
+        (res.status === 403 || res.status === 451 ? 'PROVIDER_BLOCKED' : 'UNREACHABLE'),
+      message: errObj?.detail || errObj?.error || `HTTP ${res.status}`,
+      upstreamStatus: errObj?.upstreamStatus ?? res.status,
+    };
+  }
+
+  if (resolvedBase && data && typeof data === 'object' && !Array.isArray(data)) {
+    return { ...(data as Record<string, unknown>), resolvedServerUrl: resolvedBase } as T;
   }
 
   return data as T;
 }
 
-function buildDirectXtreamUrl(
-  serverUrl: string,
+function buildDirectXtreamUrlFromBase(
+  baseUrl: string,
   username: string,
   password: string,
   action?: string,
   params?: Record<string, string | number>,
 ): string {
-  const cleanBase = sanitizeServerUrl(serverUrl).replace(/\/player_api\.php$/i, '');
-  const target = new URL(`${cleanBase}/player_api.php`);
-  target.searchParams.set('username', username.trim());
-  target.searchParams.set('password', password.trim());
+  const cleanBase = baseUrl.replace(/\/+$/, '').replace(/\/player_api\.php$/i, '');
+  const search = new URLSearchParams();
+  search.set('username', username.trim());
+  search.set('password', password.trim());
   if (action) {
-    target.searchParams.set('action', action);
+    search.set('action', action);
   }
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && k !== 'username' && k !== 'password' && k !== 'action') {
-        target.searchParams.set(k, String(v));
+        search.set(k, String(v));
       }
     }
   }
-  return target.toString();
+  return `${cleanBase}/player_api.php?${search.toString()}`;
 }
 
 const LARGE_NATIVE_ACTIONS = new Set([
@@ -86,6 +126,121 @@ const LARGE_NATIVE_ACTIONS = new Set([
   'get_series_categories',
 ]);
 
+function buildWebDirectCandidates(serverUrl: string): string[] {
+  const sanitized = sanitizeServerUrl(serverUrl);
+  const parsed = new URL(sanitized);
+  const explicitPortMatch = /^https?:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/i.exec(sanitized);
+  const explicitPort = explicitPortMatch ? explicitPortMatch[1] : '';
+  const port = parsed.port || explicitPort;
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  const pageProtocol =
+    typeof window !== 'undefined' ? window.location?.protocol || '' : '';
+
+  const candidates: string[] = [];
+  const push = (u: string) => {
+    if (!candidates.includes(u)) candidates.push(u);
+  };
+
+  if (parsed.protocol === 'https:') {
+    push(sanitized);
+    if (explicitPort === '443') {
+      push(`https://${parsed.hostname}${cleanPath}`);
+    }
+  } else if (pageProtocol === 'https:') {
+    // On HTTPS web pages, try HTTPS direct upgrade only for bare or :80 hosts (no mixed content)
+    if (!port || port === '80') {
+      push(`https://${parsed.hostname}${cleanPath}`);
+    }
+  } else {
+    push(sanitized);
+    if (!port || port === '80') {
+      push(`https://${parsed.hostname}${cleanPath}`);
+    }
+  }
+  return candidates;
+}
+
+async function tryWebDirectXtream<T>(
+  serverUrl: string,
+  username: string,
+  password: string,
+  action?: string,
+  params?: Record<string, string | number>,
+): Promise<T | null> {
+  let candidates: string[];
+  try {
+    candidates = buildWebDirectCandidates(serverUrl);
+  } catch {
+    return null;
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  for (const candidateBase of candidates) {
+    const originKey = getOriginKey(candidateBase);
+    if (action && webDirectFailedOrigins.has(originKey)) {
+      continue;
+    }
+
+    const isVerified = webDirectCapableOrigins.has(originKey);
+    const timeoutMs =
+      action && isVerified
+        ? LARGE_NATIVE_ACTIONS.has(action)
+          ? 60_000
+          : 20_000
+        : 5_000;
+
+    const targetUrl = buildDirectXtreamUrlFromBase(candidateBase, username, password, action, params);
+    try {
+      const res = await directHttpGet(targetUrl, timeoutMs);
+      if (res.status < 200 || res.status >= 300) {
+        webDirectFailedOrigins.add(originKey);
+        continue;
+      }
+
+      let parsed: unknown;
+      if (typeof res.data === 'string') {
+        if (isBlockedHtmlResponse(res.data)) {
+          webDirectFailedOrigins.add(originKey);
+          continue;
+        }
+        parsed = parseXtreamJson(res.data);
+      } else if (res.data !== null && res.data !== undefined) {
+        parsed = res.data;
+      } else {
+        webDirectFailedOrigins.add(originKey);
+        continue;
+      }
+
+      if (!action) {
+        const authObj = parsed as Partial<XtreamAuthResponse> | null;
+        if (
+          authObj &&
+          typeof authObj === 'object' &&
+          'user_info' in authObj &&
+          isXtreamAuthSuccess(authObj.user_info)
+        ) {
+          webDirectCapableOrigins.add(originKey);
+          webDirectFailedOrigins.delete(originKey);
+          return { ...(authObj as Record<string, unknown>), resolvedServerUrl: candidateBase } as T;
+        }
+        // Keep trying /api/xtream proxy so IPTV User-Agent cascade can run
+        continue;
+      }
+
+      webDirectCapableOrigins.add(originKey);
+      webDirectFailedOrigins.delete(originKey);
+      return parsed as T;
+    } catch {
+      webDirectFailedOrigins.add(originKey);
+      continue;
+    }
+  }
+
+  return null;
+}
+
 async function callDirectXtream<T>(
   serverUrl: string,
   username: string,
@@ -93,51 +248,132 @@ async function callDirectXtream<T>(
   action?: string,
   params?: Record<string, string | number>,
 ): Promise<T> {
-  const targetUrl = buildDirectXtreamUrl(serverUrl, username, password, action, params);
-  const timeoutMs = action && LARGE_NATIVE_ACTIONS.has(action) ? 60_000 : 25_000;
+  const candidates = buildXtreamCandidateBases(serverUrl);
+  const userAgents: ReadonlyArray<string | undefined> = isNativePlatform()
+    ? XTREAM_USER_AGENTS
+    : [undefined];
+  const timeoutMs = action
+    ? LARGE_NATIVE_ACTIONS.has(action)
+      ? 60_000
+      : 25_000
+    : 12_000;
 
-  let res: { status: number; data: unknown };
-  try {
-    res = await directHttpGet(targetUrl, timeoutMs);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const parsedTarget = new URL(targetUrl);
-    if (!/timeout|timed out/i.test(msg) && !parsedTarget.port) {
+  let lastAuthZero: unknown = null;
+  let lastHttpBlocked: { status?: number; message: string } | null = null;
+  let lastConnBlocked: { message: string } | null = null;
+  let lastInvalidJson: string | null = null;
+  let lastNetworkErr: { isTimeout: boolean; message: string } | null = null;
+
+  for (const candidateBase of candidates) {
+    const targetUrl = buildDirectXtreamUrlFromBase(candidateBase, username, password, action, params);
+    for (const ua of userAgents) {
+      let res: { status: number; data: unknown };
       try {
-        parsedTarget.protocol = parsedTarget.protocol === 'http:' ? 'https:' : 'http:';
-        res = await directHttpGet(parsedTarget.toString(), timeoutMs);
-      } catch (altErr) {
-        const altMsg = altErr instanceof Error ? altErr.message : String(altErr);
-        if (/timeout|timed out/i.test(altMsg)) {
-          throw { code: 'TIMEOUT', message: altMsg };
+        res = await directHttpGet(targetUrl, timeoutMs, ua);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTimeout = /timeout|timed out|abort/i.test(msg);
+        if (/ECONNREFUSED|ECONNRESET|socket hang up/i.test(msg) && !lastConnBlocked) {
+          lastConnBlocked = { message: msg };
         }
-        throw { code: 'UNREACHABLE', message: altMsg };
+        lastNetworkErr = { isTimeout, message: msg };
+        // Connection/TLS error is host/protocol level — move to next candidate base
+        break;
       }
-    } else if (/timeout|timed out/i.test(msg)) {
-      throw { code: 'TIMEOUT', message: msg };
-    } else {
-      throw { code: 'UNREACHABLE', message: msg };
+
+      if (res.status === 401 || res.status === 403 || res.status === 451) {
+        lastHttpBlocked = { status: res.status, message: `HTTP ${res.status}` };
+        continue;
+      }
+      if (res.status === 429 || res.status === 503) {
+        lastHttpBlocked = { status: res.status, message: `HTTP ${res.status}` };
+        continue;
+      }
+      if (res.status < 200 || res.status >= 300) {
+        lastNetworkErr = { isTimeout: false, message: `HTTP ${res.status}` };
+        if (res.status === 404 || res.status === 405) {
+          break;
+        }
+        continue;
+      }
+
+      let parsed: unknown;
+      if (typeof res.data === 'string') {
+        if (isBlockedHtmlResponse(res.data)) {
+          lastHttpBlocked = { status: res.status, message: 'Cloudflare/HTML block page returned' };
+          continue;
+        }
+        try {
+          parsed = parseXtreamJson(res.data);
+        } catch {
+          lastInvalidJson = 'Malformed JSON from upstream';
+          continue;
+        }
+      } else if (res.data === null || res.data === undefined) {
+        lastHttpBlocked = { status: res.status, message: 'Empty response from upstream' };
+        continue;
+      } else {
+        parsed = res.data;
+      }
+
+      if (!action) {
+        const authObj = parsed as Partial<XtreamAuthResponse> | null;
+        if (
+          authObj &&
+          typeof authObj === 'object' &&
+          'user_info' in authObj &&
+          isXtreamAuthSuccess(authObj.user_info)
+        ) {
+          return { ...(authObj as Record<string, unknown>), resolvedServerUrl: candidateBase } as T;
+        }
+        if (
+          authObj &&
+          typeof authObj === 'object' &&
+          'user_info' in authObj &&
+          isXtreamAuthFailed(authObj.user_info)
+        ) {
+          lastAuthZero = authObj;
+          continue;
+        }
+        lastInvalidJson = 'Missing user_info in Xtream response';
+        continue;
+      }
+
+      return parsed as T;
     }
   }
 
-  if (res.status === 401 || res.status === 403) {
-    throw { code: 'UNAUTHORIZED', message: 'Invalid credentials' };
+  if (lastAuthZero) {
+    return lastAuthZero as T;
   }
-  if (res.status < 200 || res.status >= 300) {
-    throw { code: 'UNREACHABLE', message: `HTTP ${res.status}` };
+  if (lastHttpBlocked) {
+    throw {
+      code: 'PROVIDER_BLOCKED',
+      message: lastHttpBlocked.message,
+      ...(lastHttpBlocked.status !== undefined ? { upstreamStatus: lastHttpBlocked.status } : {}),
+    };
   }
+  if (lastInvalidJson) {
+    throw { code: 'INVALID_JSON', message: lastInvalidJson };
+  }
+  if (lastConnBlocked) {
+    throw {
+      code: 'PROVIDER_BLOCKED',
+      message: lastConnBlocked.message,
+    };
+  }
+  if (lastNetworkErr) {
+    throw {
+      code: lastNetworkErr.isTimeout ? 'TIMEOUT' : 'UNREACHABLE',
+      message: lastNetworkErr.message,
+    };
+  }
+  throw { code: 'UNREACHABLE', message: 'Unable to reach Xtream server' };
+}
 
-  if (typeof res.data === 'string') {
-    try {
-      return JSON.parse(res.data) as T;
-    } catch {
-      throw { code: 'INVALID_JSON', message: 'Malformed JSON from upstream' };
-    }
-  }
-  if (res.data === null || res.data === undefined) {
-    throw { code: 'INVALID_JSON', message: 'Empty response from upstream' };
-  }
-  return res.data as T;
+function isTerminalAuthError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === 'INVALID_CREDENTIALS' || code === 'UNAUTHORIZED' || code === 'EXPIRED';
 }
 
 export async function authenticateXtream(
@@ -147,14 +383,33 @@ export async function authenticateXtream(
   customProxyBase?: string,
 ): Promise<XtreamAuthResponse> {
   if (isNativePlatform()) {
-    return callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
+    try {
+      return await callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
+    } catch (directErr) {
+      if (isTerminalAuthError(directErr)) {
+        throw directErr;
+      }
+      try {
+        return await postProxyJson<XtreamAuthResponse>(
+          '/api/xtream',
+          { serverUrl, username, password },
+          customProxyBase || DEFAULT_WEBOS_BACKEND_URL,
+        );
+      } catch (proxyErr) {
+        const proxyCode = (proxyErr as { code?: string } | null)?.code;
+        const directCode = (directErr as { code?: string } | null)?.code;
+        if (proxyCode === 'PROVIDER_BLOCKED' || directCode !== 'PROVIDER_BLOCKED') {
+          throw proxyErr;
+        }
+        throw directErr;
+      }
+    }
   }
   if (isWebOsApp()) {
     try {
       return await callDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
     } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === 'UNAUTHORIZED' || code === 'EXPIRED') {
+      if (isTerminalAuthError(err)) {
         throw err;
       }
       return postProxyJson<XtreamAuthResponse>(
@@ -163,6 +418,13 @@ export async function authenticateXtream(
         customProxyBase,
       );
     }
+  }
+
+  // Web: clear cached failures on a fresh login and try direct browser fetch from user's home IP first
+  webDirectFailedOrigins.clear();
+  const directWebRes = await tryWebDirectXtream<XtreamAuthResponse>(serverUrl, username, password);
+  if (directWebRes) {
+    return directWebRes;
   }
   return postProxyJson<XtreamAuthResponse>(
     '/api/xtream',
@@ -180,14 +442,24 @@ export async function fetchXtreamAction<T>(
   customProxyBase?: string,
 ): Promise<T> {
   if (isNativePlatform()) {
-    return callDirectXtream<T>(serverUrl, username, password, action, params);
+    try {
+      return await callDirectXtream<T>(serverUrl, username, password, action, params);
+    } catch (directErr) {
+      if (isTerminalAuthError(directErr)) {
+        throw directErr;
+      }
+      return postProxyJson<T>(
+        '/api/xtream',
+        { serverUrl, username, password, action, params },
+        customProxyBase || DEFAULT_WEBOS_BACKEND_URL,
+      );
+    }
   }
   if (isWebOsApp()) {
     try {
       return await callDirectXtream<T>(serverUrl, username, password, action, params);
     } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === 'UNAUTHORIZED' || code === 'EXPIRED') {
+      if (isTerminalAuthError(err)) {
         throw err;
       }
       return postProxyJson<T>(
@@ -196,6 +468,11 @@ export async function fetchXtreamAction<T>(
         customProxyBase,
       );
     }
+  }
+
+  const directWebRes = await tryWebDirectXtream<T>(serverUrl, username, password, action, params);
+  if (directWebRes !== null) {
+    return directWebRes;
   }
   return postProxyJson<T>(
     '/api/xtream',

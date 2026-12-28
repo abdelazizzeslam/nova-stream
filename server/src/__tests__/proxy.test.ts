@@ -34,6 +34,10 @@ https://cdn.example.com/live/seg1.ts
     expect(sanitizeUpstreamUrl('HTTP://w4k.live/')).toBe('http://w4k.live');
     expect(sanitizeUpstreamUrl('http: //w4k.live')).toBe('http://w4k.live');
     expect(sanitizeUpstreamUrl('https://w4k.live')).toBe('https://w4k.live');
+    expect(sanitizeUpstreamUrl('https://w4k.live:443')).toBe('https://w4k.live:443');
+    expect(sanitizeUpstreamUrl('http://w4k.live:80')).toBe('http://w4k.live:80');
+    expect(sanitizeUpstreamUrl('w4k.live:443')).toBe('https://w4k.live:443');
+    expect(sanitizeUpstreamUrl('https://w4k.live:8080/')).toBe('https://w4k.live:8080');
     expect(() => sanitizeUpstreamUrl('javascript:alert(1)')).toThrow();
   });
 });
@@ -296,6 +300,187 @@ describe('Proxy Server Integration against Mock Xtream Server', () => {
       if (redirectServer) {
         await new Promise<void>((r) => redirectServer!.close(() => r()));
       }
+    }
+  });
+
+  it('retries strict User-Agent cascade (403 -> IPTVSmartersPro / VLC -> 200 auth:"1") with BOM stripping', async () => {
+    const seenUAs: string[] = [];
+    const strictServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        const ua = req.headers['user-agent'] || '';
+        seenUAs.push(ua);
+        if (u.searchParams.get('username') === 'smarters') {
+          if (ua === 'IPTVSmartersPro') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('\uFEFF{"user_info":{"auth":"1","status":"Active"}}');
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'text/plain' });
+          res.end('Forbidden');
+          return;
+        }
+        if (u.searchParams.get('username') === 'vlcOnly') {
+          if (ua === 'IPTVSmartersPro') {
+            res.writeHead(403);
+            res.end('Blocked');
+            return;
+          }
+          if (ua.startsWith('Dalvik')) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('{"user_info":{"auth":0,"status":"Disabled"}}');
+            return;
+          }
+          if (ua.startsWith('VLC/')) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('{"user_info":{"auth":"1","status":"Active"}}');
+            return;
+          }
+          res.writeHead(403);
+          res.end('Blocked');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const sPort = (strictServer.address() as AddressInfo).port;
+      const sUrl = `http://127.0.0.1:${sPort}`;
+
+      const resA = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: sUrl, username: 'smarters', password: 'pw' }),
+      });
+      expect(resA.status).toBe(200);
+      const dataA = (await resA.json()) as { user_info: { auth: string; status: string } };
+      expect(dataA.user_info.auth).toBe('1');
+      expect(dataA.user_info.status).toBe('Active');
+      expect(resA.headers.get('x-xtream-resolved-base')).toBe(sUrl);
+
+      seenUAs.length = 0;
+      const resB = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: sUrl, username: 'vlcOnly', password: 'pw' }),
+      });
+      expect(resB.status).toBe(200);
+      const dataB = (await resB.json()) as { user_info: { auth: string; status: string } };
+      expect(dataB.user_info.auth).toBe('1');
+      expect(seenUAs[0]).toBe('IPTVSmartersPro');
+      expect(seenUAs[1]).toContain('Dalvik');
+      expect(seenUAs[2]).toContain('VLC/');
+    } finally {
+      await new Promise<void>((r) => strictServer.close(() => r()));
+    }
+  });
+
+  it('returns PROVIDER_BLOCKED (not INVALID_CREDENTIALS) on 403, Cloudflare HTML, or empty body', async () => {
+    const blockServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        const mode = u.searchParams.get('username');
+        if (mode === 'always403') {
+          res.writeHead(403, { 'Content-Type': 'text/plain' });
+          res.end('Access denied');
+          return;
+        }
+        if (mode === 'cloudflare') {
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          res.end('<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><script>var a={"x":1};</script>Cloudflare</body></html>');
+          return;
+        }
+        if (mode === 'empty') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('');
+          return;
+        }
+        res.writeHead(451);
+        res.end('Unavailable for legal reasons');
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const bPort = (blockServer.address() as AddressInfo).port;
+      const bUrl = `http://127.0.0.1:${bPort}`;
+
+      const r403 = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: bUrl, username: 'always403', password: 'pw' }),
+      });
+      expect(r403.status).toBe(403);
+      const d403 = (await r403.json()) as { code: string; upstreamStatus: number };
+      expect(d403.code).toBe('PROVIDER_BLOCKED');
+      expect(d403.upstreamStatus).toBe(403);
+
+      const rCf = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: bUrl, username: 'cloudflare', password: 'pw' }),
+      });
+      expect(rCf.status).toBe(502);
+      const dCf = (await rCf.json()) as { code: string };
+      expect(dCf.code).toBe('PROVIDER_BLOCKED');
+
+      const rEmpty = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: bUrl, username: 'empty', password: 'pw' }),
+      });
+      expect(rEmpty.status).toBe(502);
+      const dEmpty = (await rEmpty.json()) as { code: string };
+      expect(dEmpty.code).toBe('PROVIDER_BLOCKED');
+    } finally {
+      await new Promise<void>((r) => blockServer.close(() => r()));
+    }
+  });
+
+  it('falls back from https:// to http:// and follows 302 redirect preserving IPTV User-Agent', async () => {
+    let seenRedirectUA = '';
+    const redirAuthServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (u.pathname === '/player_api.php') {
+          res.writeHead(302, { Location: `/v2/player_api.php${u.search}` });
+          res.end();
+          return;
+        }
+        if (u.pathname === '/v2/player_api.php') {
+          seenRedirectUA = req.headers['user-agent'] || '';
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{"user_info":{"auth":1,"status":"Active"}}');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const port = (redirAuthServer.address() as AddressInfo).port;
+      // Intentionally request https:// against local HTTP server to test protocol fallback
+      const res = await fetch(`${proxyUrl}/api/xtream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: `https://127.0.0.1:${port}`,
+          username: 'demo',
+          password: 'pw',
+        }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('x-xtream-resolved-base')).toBe(`http://127.0.0.1:${port}`);
+      const data = (await res.json()) as { user_info: { auth: number; status: string } };
+      expect(data.user_info.auth).toBe(1);
+      expect(seenRedirectUA).toBe('IPTVSmartersPro');
+    } finally {
+      await new Promise<void>((r) => redirAuthServer.close(() => r()));
     }
   });
 });

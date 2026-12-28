@@ -18,7 +18,7 @@ export interface XtreamUserInfo {
   username: string;
   password?: string;
   message?: string;
-  auth: number;
+  auth: number | string | boolean;
   status: string;
   exp_date: string | null;
   is_trial?: string;
@@ -41,6 +41,7 @@ export interface XtreamServerInfo {
 export interface XtreamAuthResponse {
   user_info: XtreamUserInfo;
   server_info?: XtreamServerInfo;
+  resolvedServerUrl?: string;
 }
 
 export interface UserProfile {
@@ -245,6 +246,8 @@ export interface ToastMessage {
 
 export type AppErrorCode =
   | 'INVALID_URL'
+  | 'INVALID_CREDENTIALS'
+  | 'PROVIDER_BLOCKED'
   | 'UNAUTHORIZED'
   | 'EXPIRED'
   | 'UNREACHABLE'
@@ -255,6 +258,7 @@ export type AppErrorCode =
 export interface AppError {
   code: AppErrorCode;
   message: string;
+  upstreamStatus?: number;
 }
 
 export interface MultiScreenSlot {

@@ -74,6 +74,8 @@ export const translations = {
     // Errors
     errors: {
       INVALID_URL: 'رابط السيرفر غير صالح. تأكد من كتابة العنوان بشكل صحيح مثل http://domain.com:8080',
+      INVALID_CREDENTIALS: 'اسم المستخدم أو كلمة السر غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.',
+      PROVIDER_BLOCKED: 'حظر مزوّد الخدمة الاتصال من الخادم السحابي أو المتصفح (حماية جغرافية أو Cloudflare). جرّب تطبيق Android APK أو تطبيق LG TV مباشرة على شبكة Wi-Fi المنزلية.',
       UNAUTHORIZED: 'اسم المستخدم أو كلمة السر غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.',
       EXPIRED: 'انتهت صلاحية هذا الاشتراك. يرجى تجديد الاشتراك أو استخدام حساب آخر.',
       UNREACHABLE: 'تعذر الوصول إلى السيرفر. تأكد من اتصال الإنترنت ومن عنوان السيرفر.',
@@ -367,6 +369,8 @@ export const translations = {
 
     errors: {
       INVALID_URL: 'Invalid server URL. Example: http://domain.com:8080',
+      INVALID_CREDENTIALS: 'Invalid username or password. Please check your credentials.',
+      PROVIDER_BLOCKED: 'The IPTV provider blocked the cloud proxy / User-Agent (geo-lock or Cloudflare). Try the Android APK or LG TV app directly on your home Wi-Fi.',
       UNAUTHORIZED: 'Invalid username or password. Please check your credentials.',
       EXPIRED: 'This subscription has expired. Please renew or switch accounts.',
       UNREACHABLE: 'Unable to reach server. Check your internet connection and URL.',

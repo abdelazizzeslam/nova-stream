@@ -1,8 +1,5 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 
-const NATIVE_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
 interface WebOsWindowLike {
   webOSSystem?: {
     platformBack?: () => void;
@@ -124,32 +121,77 @@ export function exitWebOsApp(): void {
   }
 }
 
+const MAX_NATIVE_REDIRECTS = 8;
+const NATIVE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function getHeaderCaseInsensitive(headers: Record<string, string>, name: string): string {
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower && typeof v === 'string') {
+      return v;
+    }
+  }
+  return '';
+}
+
 export async function nativeHttpGet(
   url: string,
   timeoutMs = 25_000,
+  userAgent = 'IPTVSmartersPro',
 ): Promise<{ status: number; data: unknown; headers: Record<string, string> }> {
-  const res = await CapacitorHttp.get({
-    url,
-    connectTimeout: timeoutMs,
-    readTimeout: timeoutMs,
-    headers: {
-      'User-Agent': NATIVE_USER_AGENT,
-      Accept: '*/*',
-    },
-  });
-  return {
-    status: res.status,
-    data: res.data,
-    headers: (res.headers || {}) as Record<string, string>,
-  };
+  let currentUrl = url;
+  for (let hop = 0; hop <= MAX_NATIVE_REDIRECTS; hop++) {
+    const res = await CapacitorHttp.get({
+      url: currentUrl,
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+      disableRedirects: true,
+      headers: {
+        'User-Agent': userAgent,
+        Accept: 'application/json, text/plain, */*',
+      },
+    });
+    const headers = (res.headers || {}) as Record<string, string>;
+    if (!NATIVE_REDIRECT_STATUSES.has(res.status)) {
+      return {
+        status: res.status,
+        data: res.data,
+        headers,
+      };
+    }
+
+    const location = getHeaderCaseInsensitive(headers, 'location').trim();
+    if (!location) {
+      return {
+        status: res.status,
+        data: res.data,
+        headers,
+      };
+    }
+    if (hop >= MAX_NATIVE_REDIRECTS) {
+      throw new Error(`Too many redirects (exceeded ${MAX_NATIVE_REDIRECTS})`);
+    }
+    let nextParsed: URL;
+    try {
+      nextParsed = new URL(location, currentUrl);
+    } catch {
+      throw new Error('Invalid redirect URL');
+    }
+    if ((nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') || !nextParsed.hostname) {
+      throw new Error('Unsupported redirect protocol');
+    }
+    currentUrl = nextParsed.toString();
+  }
+  throw new Error(`Too many redirects (exceeded ${MAX_NATIVE_REDIRECTS})`);
 }
 
 export async function directHttpGet(
   url: string,
   timeoutMs = 25_000,
+  userAgent?: string,
 ): Promise<{ status: number; data: unknown; headers: Record<string, string> }> {
   if (isNativePlatform()) {
-    return nativeHttpGet(url, timeoutMs);
+    return nativeHttpGet(url, timeoutMs, userAgent || 'IPTVSmartersPro');
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -166,7 +208,8 @@ export async function directHttpGet(
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: '*/*' },
+      headers: { Accept: 'application/json, text/plain, */*' },
+      redirect: 'follow',
       signal: controller?.signal,
     });
     const text = await res.text();

@@ -98,7 +98,16 @@ function normalizeServerBase(raw: string): string | null {
   const hasExplicitScheme =
     /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(cleaned) ||
     /^(javascript|data|file|ftp|mailto):/i.test(cleaned);
-  const withScheme = hasExplicitScheme ? cleaned : `http://${cleaned}`;
+  let withScheme: string;
+  if (hasExplicitScheme) {
+    withScheme = cleaned;
+  } else {
+    const barePortMatch = /^(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/.exec(cleaned);
+    const defaultScheme = barePortMatch && barePortMatch[1] === '443' ? 'https://' : 'http://';
+    withScheme = `${defaultScheme}${cleaned}`;
+  }
+  const explicitPortMatch = /^https?:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/i.exec(withScheme);
+  const explicitPort = explicitPortMatch ? explicitPortMatch[1] : '';
   try {
     const parsed = new URL(withScheme);
     if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
@@ -107,7 +116,9 @@ function normalizeServerBase(raw: string): string | null {
     const cleanPath = parsed.pathname
       .replace(/\/(?:player_api|get|xmltv|panel_api)\.php$/i, '')
       .replace(/\/+$/, '');
-    return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+    const hostWithPort =
+      parsed.port || !explicitPort ? parsed.host : `${parsed.hostname}:${explicitPort}`;
+    return `${parsed.protocol}//${hostWithPort}${cleanPath}`;
   } catch {
     return null;
   }

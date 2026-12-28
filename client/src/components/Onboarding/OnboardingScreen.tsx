@@ -100,6 +100,20 @@ export const OnboardingScreen: React.FC = () => {
     }
   }, [serverUrl]);
 
+  const formatLoginError = (err: { code: keyof typeof t.errors; message: string; upstreamStatus?: number }) => {
+    const base = t.errors[err.code] || err.message;
+    if (err.code === 'PROVIDER_BLOCKED') {
+      if (err.upstreamStatus) {
+        return `${base} (HTTP ${err.upstreamStatus})`;
+      }
+      const match = err.message.match(/HTTP \d{3}|ECONNREFUSED|ECONNRESET|Cloudflare/i);
+      if (match) {
+        return `${base} (${match[0]})`;
+      }
+    }
+    return base;
+  };
+
   const handleXtreamSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorText('');
@@ -110,7 +124,7 @@ export const OnboardingScreen: React.FC = () => {
       password,
     });
     if (!res.ok) {
-      setErrorText(t.errors[res.error.code] || res.error.message);
+      setErrorText(formatLoginError(res.error));
     }
   };
 
@@ -122,7 +136,7 @@ export const OnboardingScreen: React.FC = () => {
       m3uUrl,
     });
     if (!res.ok) {
-      setErrorText(t.errors[res.error.code] || res.error.message);
+      setErrorText(formatLoginError(res.error));
     }
   };
 

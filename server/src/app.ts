@@ -38,10 +38,117 @@ export interface ProxyAppOptions {
   adminPassword?: string;
 }
 
+export const XTREAM_USER_AGENTS = [
+  'IPTVSmartersPro',
+  'Dalvik/2.1.0 (Linux; U; Android 11; TV Build/RTM1)',
+  'VLC/3.0.20 LibVLC/3.0.20',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+] as const;
+
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const XTREAM_AUTH_ATTEMPT_TIMEOUT_MS = 12_000;
 const LARGE_CATALOG_TIMEOUT_MS = 60_000;
+const EXPLICIT_PORT_RE = /^https?:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)(?=[/?#]|$)/i;
+
+export function buildXtreamCandidateBases(cleanBase: string): string[] {
+  const sanitized = cleanBase.replace(/\/+$/, '');
+  const explicitPortMatch = EXPLICIT_PORT_RE.exec(sanitized);
+  const explicitPort = explicitPortMatch ? explicitPortMatch[1] : '';
+  const parsed = new URL(sanitized);
+  const protocol = parsed.protocol;
+  const oppProtocol = protocol === 'https:' ? 'http:' : 'https:';
+  const hostname = parsed.hostname;
+  const port = parsed.port || explicitPort;
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+
+  const candidates: string[] = [sanitized];
+  const push = (url: string) => {
+    if (!candidates.includes(url)) {
+      candidates.push(url);
+    }
+  };
+
+  if (port === '80' && protocol === 'http:') {
+    push(`https://${hostname}${cleanPath}`);
+    push(`http://${hostname}${cleanPath}`);
+  } else if (port === '443' && protocol === 'https:') {
+    push(`https://${hostname}${cleanPath}`);
+    push(`http://${hostname}${cleanPath}`);
+  } else if (port === '80' && protocol === 'https:') {
+    push(`https://${hostname}${cleanPath}`);
+    push(`http://${hostname}:80${cleanPath}`);
+    push(`http://${hostname}${cleanPath}`);
+  } else if (port === '443' && protocol === 'http:') {
+    push(`https://${hostname}${cleanPath}`);
+    push(`http://${hostname}${cleanPath}`);
+  } else if (!port) {
+    push(`${oppProtocol}//${hostname}${cleanPath}`);
+  } else {
+    push(`${oppProtocol}//${hostname}:${port}${cleanPath}`);
+    push(`https://${hostname}${cleanPath}`);
+    push(`http://${hostname}${cleanPath}`);
+  }
+
+  return candidates;
+}
+
+export function isBlockedHtmlResponse(rawText: string): boolean {
+  const trimmed = (rawText ?? '').replace(/^\uFEFF/, '').trim();
+  if (!trimmed) return true;
+  if (/^<(?:!doctype|html|head|body)\b/i.test(trimmed) || trimmed.startsWith('<')) {
+    return true;
+  }
+  return /cloudflare|cf-browser-verification|just a moment|attention required|access denied|403 forbidden|error 1020|ray id/i.test(
+    trimmed,
+  );
+}
+
+export function parseXtreamJson(rawText: string): unknown {
+  const cleaned = (rawText ?? '').replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    throw new Error('Empty JSON response');
+  }
+  if (/^<(?:!doctype|html|head|body)\b/i.test(cleaned)) {
+    throw new Error('HTML response instead of JSON');
+  }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const objStart = cleaned.indexOf('{');
+    const arrStart = cleaned.indexOf('[');
+    let start = -1;
+    let end = -1;
+    if (objStart !== -1 && (arrStart === -1 || objStart < arrStart)) {
+      start = objStart;
+      end = cleaned.lastIndexOf('}');
+    } else if (arrStart !== -1) {
+      start = arrStart;
+      end = cleaned.lastIndexOf(']');
+    }
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error('Malformed JSON response');
+  }
+}
+
+export function isXtreamAuthSuccess(userInfo?: { auth?: unknown } | null): boolean {
+  return Boolean(
+    userInfo &&
+      (userInfo.auth === 1 || userInfo.auth === '1' || userInfo.auth === true),
+  );
+}
+
+export function isXtreamAuthFailed(userInfo?: { auth?: unknown } | null): boolean {
+  return Boolean(
+    userInfo &&
+      typeof userInfo === 'object' &&
+      !isXtreamAuthSuccess(userInfo) &&
+      (userInfo.auth === 0 || userInfo.auth === '0' || userInfo.auth === false),
+  );
+}
 const LARGE_CATALOG_ACTIONS = new Set([
   'get_live_streams',
   'get_vod_streams',
@@ -218,7 +325,13 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   app.use(
     cors({
       origin: '*',
-      exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Type'],
+      exposedHeaders: [
+        'Content-Range',
+        'Accept-Ranges',
+        'Content-Length',
+        'Content-Type',
+        'X-Xtream-Resolved-Base',
+      ],
     }),
   );
   app.use(express.json({ limit: '1mb' }));
@@ -254,101 +367,218 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       return;
     }
 
-    const target = new URL(`${cleanBase}/player_api.php`);
-    target.searchParams.set('username', username.trim());
-    target.searchParams.set('password', password.trim());
+    const candidateBases = buildXtreamCandidateBases(cleanBase);
+    const search = new URLSearchParams();
+    search.set('username', username.trim());
+    search.set('password', password.trim());
     if (action) {
-      target.searchParams.set('action', action);
+      search.set('action', action);
     }
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && k !== 'username' && k !== 'password' && k !== 'action') {
-        target.searchParams.set(k, String(v));
+        search.set(k, String(v));
       }
     }
+    const queryStr = search.toString();
 
     const timeoutMs = LARGE_CATALOG_ACTIONS.has(action)
       ? LARGE_CATALOG_TIMEOUT_MS
-      : UPSTREAM_TIMEOUT_MS;
-    const safeTarget = redactUrl(target.toString());
+      : action
+        ? UPSTREAM_TIMEOUT_MS
+        : XTREAM_AUTH_ATTEMPT_TIMEOUT_MS;
+    const primarySafeTarget = redactUrl(`${cleanBase}/player_api.php?${queryStr}`);
 
-    const fetchUpstreamOnce = async (urlStr: string): Promise<globalThis.Response> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        return await fetch(urlStr, {
-          headers: UPSTREAM_HEADERS,
-          signal: controller.signal,
-          redirect: 'follow',
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    };
+    let lastAuthZero: unknown = null;
+    let lastHttpBlocked: { status: number; detail: string } | null = null;
+    let lastConnBlocked: { status: number; detail: string } | null = null;
+    let lastInvalidJson: { status: number; preview: string } | null = null;
+    let lastNetworkErr: unknown = null;
 
-    try {
-      let upstream: globalThis.Response;
-      try {
-        upstream = await fetchUpstreamOnce(target.toString());
-      } catch (firstErr) {
-        const firstInfo = classifyFetchError(firstErr);
-        if (firstInfo.code !== 'TIMEOUT' && !target.port) {
-          const altTarget = new URL(target.toString());
-          altTarget.protocol = target.protocol === 'http:' ? 'https:' : 'http:';
+    for (const candidateBase of candidateBases) {
+      const requestUrl = `${candidateBase}/player_api.php?${queryStr}`;
+      const safeTarget = redactUrl(requestUrl);
+
+      for (const userAgent of XTREAM_USER_AGENTS) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let upstream: globalThis.Response;
+        try {
+          const result = await fetchStreamWithRedirects(requestUrl, {
+            method: 'GET',
+            headers: {
+              'User-Agent': userAgent,
+              Accept: 'application/json, text/plain, */*',
+            },
+            signal: controller.signal,
+          });
+          upstream = result.upstream;
+        } catch (err) {
+          clearTimeout(timer);
+          const info = classifyFetchError(err);
+          lastNetworkErr = err;
+          if (/ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET|socket hang up/i.test(info.detail)) {
+            if (!lastConnBlocked) {
+              lastConnBlocked = {
+                status: 502,
+                detail: `Upstream refused/reset connection from cloud proxy (${info.detail})`,
+              };
+            }
+          }
           console.error(
-            `[Proxy /api/xtream] Primary protocol failed (${firstInfo.detail}) for ${safeTarget}; retrying ${redactUrl(altTarget.toString())}`,
+            `[Proxy /api/xtream] ${info.code} for ${safeTarget} (UA=${userAgent.slice(0, 20)}): ${info.detail}`,
           );
-          upstream = await fetchUpstreamOnce(altTarget.toString());
-        } else {
-          throw firstErr;
+          // Connection/TLS failure is host/protocol level — move immediately to next candidate base
+          break;
+        }
+
+        try {
+          if (
+            upstream.status === 401 ||
+            upstream.status === 403 ||
+            upstream.status === 451 ||
+            upstream.status === 429 ||
+            upstream.status === 503
+          ) {
+            const preview = (await upstream.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' ');
+            lastHttpBlocked = {
+              status: upstream.status,
+              detail: `Upstream returned HTTP ${upstream.status}${preview ? `: ${preview}` : ''}`,
+            };
+            console.error(
+              `[Proxy /api/xtream] HTTP ${upstream.status} from ${safeTarget} (UA=${userAgent.slice(0, 20)})`,
+            );
+            continue;
+          }
+
+          if (!upstream.ok) {
+            const rawErrText = await upstream.text().catch(() => '');
+            if (!rawErrText.trim() || isBlockedHtmlResponse(rawErrText)) {
+              lastHttpBlocked = {
+                status: upstream.status,
+                detail: `Upstream returned HTTP ${upstream.status} (${rawErrText.trim() ? 'HTML/challenge' : 'empty body'})`,
+              };
+            } else {
+              lastNetworkErr = new Error(`Upstream returned HTTP ${upstream.status}`);
+            }
+            console.error(
+              `[Proxy /api/xtream] HTTP ${upstream.status} from ${safeTarget} (UA=${userAgent.slice(0, 20)})`,
+            );
+            if (upstream.status === 404 || upstream.status === 405) {
+              break;
+            }
+            continue;
+          }
+
+          const rawText = await upstream.text();
+          if (!rawText.trim() || isBlockedHtmlResponse(rawText)) {
+            const preview = rawText.slice(0, 160).replace(/\s+/g, ' ');
+            lastHttpBlocked = {
+              status: upstream.status,
+              detail: rawText.trim()
+                ? `Cloudflare/HTML block page returned (HTTP ${upstream.status}): ${preview}`
+                : `Upstream returned empty body (HTTP ${upstream.status})`,
+            };
+            console.error(
+              `[Proxy /api/xtream] Blocked/empty HTTP ${upstream.status} from ${safeTarget} (UA=${userAgent.slice(0, 20)}): ${preview || '<empty>'}`,
+            );
+            continue;
+          }
+
+          let parsed: unknown;
+          try {
+            parsed = parseXtreamJson(rawText);
+          } catch {
+            const preview = rawText.slice(0, 160).replace(/\s+/g, ' ');
+            lastInvalidJson = { status: upstream.status, preview };
+            console.error(
+              `[Proxy /api/xtream] Invalid JSON (HTTP ${upstream.status}) from ${safeTarget}: ${preview}`,
+            );
+            continue;
+          }
+
+          if (!action) {
+            const authObj = parsed as { user_info?: { auth?: unknown } } | null;
+            if (
+              authObj &&
+              typeof authObj === 'object' &&
+              'user_info' in authObj &&
+              isXtreamAuthSuccess(authObj.user_info)
+            ) {
+              res.setHeader('X-Xtream-Resolved-Base', candidateBase);
+              res.status(200).json(parsed);
+              return;
+            }
+            if (
+              authObj &&
+              typeof authObj === 'object' &&
+              'user_info' in authObj &&
+              isXtreamAuthFailed(authObj.user_info)
+            ) {
+              lastAuthZero = parsed;
+              continue;
+            }
+            const preview = rawText.slice(0, 160).replace(/\s+/g, ' ');
+            lastInvalidJson = { status: upstream.status, preview };
+            continue;
+          }
+
+          res.setHeader('X-Xtream-Resolved-Base', candidateBase);
+          res.status(200).json(parsed);
+          return;
+        } finally {
+          clearTimeout(timer);
         }
       }
-
-      if (upstream.status === 401 || upstream.status === 403) {
-        console.error(`[Proxy /api/xtream] HTTP ${upstream.status} from ${safeTarget}`);
-        res.status(401).json({
-          error: 'Invalid credentials',
-          code: 'UNAUTHORIZED',
-          upstreamStatus: upstream.status,
-          detail: `Upstream returned HTTP ${upstream.status}`,
-        });
-        return;
-      }
-
-      const rawText = await upstream.text();
-      if (!upstream.ok && !rawText) {
-        console.error(`[Proxy /api/xtream] Empty HTTP ${upstream.status} from ${safeTarget}`);
-        res.status(upstream.status).json({
-          error: `Upstream returned HTTP ${upstream.status}`,
-          code: 'UPSTREAM_ERROR',
-          upstreamStatus: upstream.status,
-          detail: `Upstream returned empty body with HTTP ${upstream.status}`,
-        });
-        return;
-      }
-
-      try {
-        const parsed = JSON.parse(rawText);
-        if (!upstream.ok) {
-          console.error(`[Proxy /api/xtream] HTTP ${upstream.status} JSON from ${safeTarget}`);
-        }
-        res.status(upstream.ok ? 200 : upstream.status).json(parsed);
-      } catch {
-        const preview = rawText.slice(0, 160).replace(/\s+/g, ' ');
-        console.error(
-          `[Proxy /api/xtream] Invalid JSON (HTTP ${upstream.status}) from ${safeTarget}: ${preview}`,
-        );
-        res.status(502).json({
-          error: 'Upstream returned malformed JSON',
-          code: 'INVALID_JSON',
-          upstreamStatus: upstream.status,
-          detail: `Non-JSON response (HTTP ${upstream.status}): ${preview || '<empty>'}`,
-        });
-      }
-    } catch (err) {
-      const info = classifyFetchError(err);
-      console.error(`[Proxy /api/xtream] ${info.code} (${info.status}) for ${safeTarget}: ${info.detail}`);
-      res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
     }
+
+    if (lastAuthZero) {
+      res.status(200).json(lastAuthZero);
+      return;
+    }
+
+    if (lastHttpBlocked) {
+      const statusOut =
+        lastHttpBlocked.status === 403 || lastHttpBlocked.status === 451
+          ? lastHttpBlocked.status
+          : 502;
+      console.error(
+        `[Proxy /api/xtream] PROVIDER_BLOCKED (${statusOut}) for ${primarySafeTarget}: ${lastHttpBlocked.detail}`,
+      );
+      res.status(statusOut).json({
+        error: 'Provider blocked cloud proxy or User-Agent',
+        code: 'PROVIDER_BLOCKED',
+        upstreamStatus: lastHttpBlocked.status,
+        detail: lastHttpBlocked.detail,
+      });
+      return;
+    }
+
+    if (lastInvalidJson) {
+      res.status(502).json({
+        error: 'Upstream returned malformed JSON',
+        code: 'INVALID_JSON',
+        upstreamStatus: lastInvalidJson.status,
+        detail: `Non-JSON response (HTTP ${lastInvalidJson.status}): ${lastInvalidJson.preview || '<empty>'}`,
+      });
+      return;
+    }
+
+    if (lastConnBlocked) {
+      console.error(
+        `[Proxy /api/xtream] PROVIDER_BLOCKED (502) for ${primarySafeTarget}: ${lastConnBlocked.detail}`,
+      );
+      res.status(502).json({
+        error: 'Provider blocked cloud proxy or User-Agent',
+        code: 'PROVIDER_BLOCKED',
+        upstreamStatus: lastConnBlocked.status,
+        detail: lastConnBlocked.detail,
+      });
+      return;
+    }
+
+    const info = classifyFetchError(lastNetworkErr || new Error('Upstream server unreachable'));
+    console.error(`[Proxy /api/xtream] ${info.code} (${info.status}) for ${primarySafeTarget}: ${info.detail}`);
+    res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
   };
 
   app.post('/api/xtream', handleXtream);
