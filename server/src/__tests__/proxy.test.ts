@@ -483,4 +483,130 @@ describe('Proxy Server Integration against Mock Xtream Server', () => {
       await new Promise<void>((r) => redirAuthServer.close(() => r()));
     }
   });
+
+  it('returns 429 CONNECTION_LIMIT when upstream responds with "Connection limit reached" (HTTP 200, 403, or 429)', async () => {
+    const limitServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (u.pathname.endsWith('/limit200.ts')) {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('Connection limit reached.');
+          return;
+        }
+        if (u.pathname.endsWith('/limit403.ts')) {
+          res.writeHead(403, { 'Content-Type': 'text/html' });
+          res.end('<html><body>Connection Limit Reached</body></html>');
+          return;
+        }
+        if (u.pathname.endsWith('/limit429.ts')) {
+          res.writeHead(429, { 'Content-Type': 'text/plain' });
+          res.end('Too many connections');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const port = (limitServer.address() as AddressInfo).port;
+      for (const pathName of ['/live/u/p/limit200.ts', '/live/u/p/limit403.ts', '/live/u/p/limit429.ts']) {
+        const upstreamUrl = `http://127.0.0.1:${port}${pathName}`;
+        const res = await fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(upstreamUrl)}`);
+        expect(res.status).toBe(429);
+        expect(res.headers.get('x-stream-error')).toBe('CONNECTION_LIMIT');
+        const body = (await res.json()) as { error: string; code: string };
+        expect(body.error).toBe('CONNECTION_LIMIT');
+
+        const errLookup = await fetch(
+          `${proxyUrl}/api/stream/last-error?url=${encodeURIComponent(upstreamUrl)}`,
+        );
+        expect(errLookup.status).toBe(200);
+        const errJson = (await errLookup.json()) as { code: string | null };
+        expect(errJson.code).toBe('CONNECTION_LIMIT');
+      }
+    } finally {
+      await new Promise<void>((r) => limitServer.close(() => r()));
+    }
+  });
+
+  it('aborts previous active live upstream connection immediately when switching channels', async () => {
+    let resolveStream1Closed!: () => void;
+    const stream1Closed = new Promise<void>((resolve) => {
+      resolveStream1Closed = resolve;
+    });
+    const activeUpstreamRes: http.ServerResponse[] = [];
+
+    const liveServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        activeUpstreamRes.push(res);
+        res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+        const marker = (req.url || '').includes('1001.ts') ? 'CH1-' : 'CH2-';
+        res.write(Buffer.from(marker.repeat(64)));
+        const interval = setInterval(() => {
+          if (!res.writableEnded && !res.destroyed) {
+            res.write(Buffer.from(marker.repeat(16)));
+          }
+        }, 50);
+        const onGone = () => {
+          clearInterval(interval);
+          if ((req.url || '').includes('1001.ts')) {
+            resolveStream1Closed();
+          }
+        };
+        req.on('close', onGone);
+        res.on('close', onGone);
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    try {
+      const port = (liveServer.address() as AddressInfo).port;
+      const ch1Url = `http://127.0.0.1:${port}/live/demo/demo123/1001.ts`;
+      const ch2Url = `http://127.0.0.1:${port}/live/demo/demo123/1002.ts`;
+
+      // Open channel 1 and read initial chunk
+      const r1 = await fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(ch1Url)}`, {
+        signal: ac1.signal,
+      });
+      expect(r1.status).toBe(200);
+      const reader1 = r1.body!.getReader();
+      const chunk1 = await reader1.read();
+      expect(Buffer.from(chunk1.value!).toString('utf8')).toContain('CH1-');
+
+      // Switch to channel 2 while channel 1 is still open -> channel 1 upstream MUST abort immediately
+      const r2 = await fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(ch2Url)}`, {
+        signal: ac2.signal,
+      });
+      expect(r2.status).toBe(200);
+      const reader2 = r2.body!.getReader();
+      const chunk2 = await reader2.read();
+      expect(Buffer.from(chunk2.value!).toString('utf8')).toContain('CH2-');
+
+      // Wait up to 2s for upstream channel 1 close signal
+      await Promise.race([
+        stream1Closed,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Stream 1 upstream was not aborted on channel switch')), 2000),
+        ),
+      ]);
+
+      await reader2.cancel().catch(() => {});
+      await reader1.cancel().catch(() => {});
+    } finally {
+      ac1.abort();
+      ac2.abort();
+      for (const r of activeUpstreamRes) {
+        try {
+          r.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      await new Promise<void>((r) => liveServer.close(() => r()));
+    }
+  });
 });

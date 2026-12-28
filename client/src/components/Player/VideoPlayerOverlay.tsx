@@ -654,7 +654,11 @@ export const VideoPlayerOverlay: React.FC = () => {
             const info: StreamErrorDetails = details ?? { message };
             setPlaybackError(info);
             addToast(
-              info.isUnsupportedCodec ? t.codecUnsupportedTitle : t.reconnectFailed,
+              info.isConnectionLimit
+                ? t.connectionLimitTitle
+                : info.isUnsupportedCodec
+                  ? t.codecUnsupportedTitle
+                  : t.reconnectFailed,
               'error',
             );
           }}
@@ -815,22 +819,30 @@ export const VideoPlayerOverlay: React.FC = () => {
             </div>
             <div className="min-w-0 space-y-1">
               <h3 className="text-sm sm:text-base font-extrabold text-white">
-                {playbackError.isUnsupportedCodec
-                  ? t.codecUnsupportedTitle
-                  : t.reconnectFailed}
+                {playbackError.isConnectionLimit
+                  ? t.connectionLimitTitle
+                  : playbackError.isUnsupportedCodec
+                    ? t.codecUnsupportedTitle
+                    : t.reconnectFailed}
               </h3>
-              {playerRequest.mediaType !== 'live' && (
-                <p className="text-xs leading-relaxed text-slate-300">
-                  {playbackError.isUnsupportedCodec
-                    ? t.codecUnsupportedHint
-                    : t.vodPlaybackFailedHint}
+              {playbackError.isConnectionLimit ? (
+                <p className="text-xs leading-relaxed text-amber-200">
+                  {t.connectionLimitHint}
                 </p>
+              ) : (
+                playerRequest.mediaType !== 'live' && (
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    {playbackError.isUnsupportedCodec
+                      ? t.codecUnsupportedHint
+                      : t.vodPlaybackFailedHint}
+                  </p>
+                )
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {playerRequest.mediaType !== 'live' && !isWebOsApp() && (
+            {playerRequest.mediaType !== 'live' && !isWebOsApp() && !playbackError.isConnectionLimit && (
               <button
                 type="button"
                 data-focusable="true"

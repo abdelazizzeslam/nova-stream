@@ -164,6 +164,43 @@ const UPSTREAM_HEADERS: Record<string, string> = {
 
 const MAX_STREAM_REDIRECTS = 8;
 const STREAM_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const STREAM_ERROR_TTL_MS = 15_000;
+const CONNECTION_LIMIT_RE =
+  /connection\s+limit\s+reached|max(?:imum)?\s+connections?\s+reached|too\s+many\s+connections|user\s+already\s+connected/i;
+
+export function isConnectionLimitText(text: string): boolean {
+  if (!text) return false;
+  return CONNECTION_LIMIT_RE.test(text);
+}
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function isLiveSlotCandidate(urlStr: string): {
+  isLive: boolean;
+  isHlsSegment: boolean;
+  upstreamHost: string;
+} {
+  try {
+    const parsed = new URL(urlStr);
+    const upstreamHost = parsed.host.toLowerCase();
+    const isVodPath = /\/(?:movie|series)\//i.test(parsed.pathname);
+    const isHlsSegment = /(?:^|\/)seg\d+\.ts$/i.test(parsed.pathname);
+    const isLive =
+      !isVodPath &&
+      (/\/live\//i.test(parsed.pathname) ||
+        /\.ts(\?|$)/i.test(parsed.pathname) ||
+        /\.m3u8(\?|$)/i.test(parsed.pathname));
+    return { isLive, isHlsSegment, upstreamHost };
+  } catch {
+    return { isLive: false, isHlsSegment: false, upstreamHost: 'unknown' };
+  }
+}
 
 const MEDIA_CONTENT_TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -322,6 +359,12 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   const adminPassword =
     options.adminPassword !== undefined ? options.adminPassword : (process.env.ADMIN_PASSWORD || '');
 
+  const activeLiveStreams = new Map<
+    string,
+    { token: symbol; targetUrl: string; abort: () => void }
+  >();
+  const recentStreamErrors = new Map<string, { code: string; at: number }>();
+
   app.use(
     cors({
       origin: '*',
@@ -331,6 +374,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         'Content-Length',
         'Content-Type',
         'X-Xtream-Resolved-Base',
+        'X-Stream-Error',
       ],
     }),
   );
@@ -678,7 +722,30 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
   app.post('/api/m3u', handleM3u);
   app.get('/api/m3u', handleM3u);
 
-  // Streaming & media proxy with Range support, redirect chasing + HLS manifest rewriting
+  // Zero-upstream-traffic lookup for recent stream errors (e.g. CONNECTION_LIMIT for <video> / mpegts.js)
+  app.get('/api/stream/last-error', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const rawUrl = String(req.query.url ?? '');
+    const now = Date.now();
+    for (const [k, v] of recentStreamErrors.entries()) {
+      if (now - v.at > STREAM_ERROR_TTL_MS) {
+        recentStreamErrors.delete(k);
+      }
+    }
+    let upstreamHost = 'unknown';
+    try {
+      upstreamHost = new URL(sanitizeUpstreamUrl(rawUrl)).host.toLowerCase();
+    } catch {
+      res.json({ code: null });
+      return;
+    }
+    const clientIp = getClientIp(req);
+    const entry = recentStreamErrors.get(`${clientIp}|${upstreamHost}`);
+    res.json({ code: entry && now - entry.at <= STREAM_ERROR_TTL_MS ? entry.code : null });
+  });
+
+  // Streaming & media proxy with Range support, redirect chasing, live slot guard & HLS manifest rewriting
   const handleStream = async (req: Request, res: Response) => {
     const rawUrl = String(req.query.url ?? '');
     let targetUrl: string;
@@ -689,17 +756,92 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       return;
     }
 
+    const isHead = req.method === 'HEAD';
+    const clientIp = getClientIp(req);
+    const liveInfo = isLiveSlotCandidate(targetUrl);
+    const errorKey = `${clientIp}|${liveInfo.upstreamHost}`;
+    const slotParam = typeof req.query.slot === 'string' && req.query.slot.trim() ? req.query.slot.trim() : '';
+    const slotKey = slotParam
+      ? `${clientIp}|${liveInfo.upstreamHost}|slot:${slotParam}`
+      : `${clientIp}|${liveInfo.upstreamHost}`;
+    const shouldGuardSlot = !isHead && liveInfo.isLive && !liveInfo.isHlsSegment;
+    const streamToken = Symbol('live-stream');
+
     const controller = new AbortController();
     let clientClosed = false;
+    let activeUpstreamBody: { cancel: () => Promise<unknown> } | null = null;
+    let activeNodeStream: Readable | null = null;
     const connectTimer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     const safeTarget = redactUrl(targetUrl);
+
+    const abortUpstream = () => {
+      clearTimeout(connectTimer);
+      if (clientClosed) return;
+      clientClosed = true;
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      if (activeNodeStream && !activeNodeStream.destroyed) {
+        try {
+          activeNodeStream.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      if (activeUpstreamBody) {
+        const bodyRef = activeUpstreamBody;
+        activeUpstreamBody = null;
+        bodyRef.cancel().catch(() => {});
+      }
+    };
+
+    req.on('aborted', abortUpstream);
+    req.on('close', () => {
+      if (req.destroyed && !res.writableEnded) {
+        abortUpstream();
+      }
+    });
     res.on('close', () => {
       clearTimeout(connectTimer);
       if (!res.writableEnded) {
-        clientClosed = true;
-        controller.abort();
+        abortUpstream();
       }
     });
+
+    if (shouldGuardSlot) {
+      const prev = activeLiveStreams.get(slotKey);
+      if (prev) {
+        console.error(
+          `[Proxy /api/stream] Aborting previous live upstream connection for ${slotKey} before opening ${safeTarget}`,
+        );
+        prev.abort();
+      }
+      activeLiveStreams.set(slotKey, {
+        token: streamToken,
+        targetUrl,
+        abort: abortUpstream,
+      });
+    }
+
+    const respondConnectionLimit = () => {
+      recentStreamErrors.set(errorKey, { code: 'CONNECTION_LIMIT', at: Date.now() });
+      console.error(`[Proxy /api/stream] CONNECTION_LIMIT (429) from ${safeTarget}`);
+      if (!res.headersSent) {
+        res.status(429);
+        res.setHeader('X-Stream-Error', 'CONNECTION_LIMIT');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type, X-Stream-Error',
+        );
+        res.json({ error: 'CONNECTION_LIMIT', code: 'CONNECTION_LIMIT' });
+      } else {
+        res.end();
+      }
+    };
 
     const headers: Record<string, string> = {
       ...UPSTREAM_HEADERS,
@@ -712,8 +854,6 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       headers['If-Range'] = req.headers['if-range'].trim();
     }
 
-    const isHead = req.method === 'HEAD';
-
     try {
       const { upstream, finalUrl } = await fetchStreamWithRedirects(targetUrl, {
         method: isHead ? 'HEAD' : 'GET',
@@ -721,6 +861,12 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         signal: controller.signal,
       });
       clearTimeout(connectTimer);
+      activeUpstreamBody = upstream.body as { cancel: () => Promise<unknown> } | null;
+
+      if (clientClosed) {
+        abortUpstream();
+        return;
+      }
 
       if (upstream.status === 416) {
         res.status(416);
@@ -730,15 +876,32 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader(
           'Access-Control-Expose-Headers',
-          'Content-Range, Accept-Ranges, Content-Length, Content-Type',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type, X-Stream-Error',
         );
         upstream.body?.cancel().catch(() => {});
+        activeUpstreamBody = null;
         res.end();
         return;
       }
 
       if (!upstream.ok && upstream.status !== 206) {
-        upstream.body?.cancel().catch(() => {});
+        if (upstream.status === 429) {
+          upstream.body?.cancel().catch(() => {});
+          activeUpstreamBody = null;
+          respondConnectionLimit();
+          return;
+        }
+        if (upstream.status === 403 || upstream.status === 401 || upstream.status === 503) {
+          const snippet = (await upstream.text().catch(() => '')).slice(0, 2048);
+          activeUpstreamBody = null;
+          if (isConnectionLimitText(snippet)) {
+            respondConnectionLimit();
+            return;
+          }
+        } else {
+          upstream.body?.cancel().catch(() => {});
+          activeUpstreamBody = null;
+        }
         console.error(`[Proxy /api/stream] HTTP ${upstream.status} from ${safeTarget}`);
         res.status(upstream.status).json({
           error: `Stream returned HTTP ${upstream.status}`,
@@ -750,6 +913,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       }
 
       const rawContentType = upstream.headers.get('content-type') || '';
+      const baseContentType = rawContentType.split(';')[0]?.trim().toLowerCase() || '';
       const isHls =
         /\.m3u8(\?|$)/i.test(finalUrl) ||
         /\.m3u8(\?|$)/i.test(targetUrl) ||
@@ -758,6 +922,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       if (isHls) {
         if (isHead) {
           upstream.body?.cancel().catch(() => {});
+          activeUpstreamBody = null;
           res.status(200);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache');
@@ -766,6 +931,11 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           return;
         }
         const manifestText = await upstream.text();
+        activeUpstreamBody = null;
+        if (isConnectionLimitText(manifestText)) {
+          respondConnectionLimit();
+          return;
+        }
         const rewritten = rewriteHlsManifest(manifestText, finalUrl, '/api/stream?url=');
         res.status(200);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
@@ -775,10 +945,45 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         return;
       }
 
+      const contentLength = upstream.headers.get('content-length');
+      const contentLengthNum = contentLength ? Number(contentLength) : NaN;
+      const shouldInspectSmallBody =
+        !isHead &&
+        upstream.status === 200 &&
+        Boolean(upstream.body) &&
+        (baseContentType.startsWith('text/') ||
+          baseContentType === 'application/json' ||
+          (Number.isFinite(contentLengthNum) &&
+            contentLengthNum > 0 &&
+            contentLengthNum <= 1024 &&
+            !baseContentType.startsWith('video/') &&
+            !baseContentType.startsWith('audio/')));
+
+      if (shouldInspectSmallBody) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        activeUpstreamBody = null;
+        if (buf.length <= 4096 && isConnectionLimitText(buf.toString('utf8'))) {
+          respondConnectionLimit();
+          return;
+        }
+        res.status(upstream.status);
+        const resolvedContentType = inferMediaContentType(finalUrl, rawContentType);
+        if (resolvedContentType) res.setHeader('Content-Type', resolvedContentType);
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type, X-Stream-Error',
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(buf);
+        return;
+      }
+
       res.status(upstream.status);
       const resolvedContentType = inferMediaContentType(finalUrl, rawContentType);
       if (resolvedContentType) res.setHeader('Content-Type', resolvedContentType);
-      const contentLength = upstream.headers.get('content-length');
       const contentEncoding = upstream.headers.get('content-encoding');
       if (contentLength && !contentEncoding) res.setHeader('Content-Length', contentLength);
       const contentRange = upstream.headers.get('content-range');
@@ -792,18 +997,20 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader(
         'Access-Control-Expose-Headers',
-        'Content-Range, Accept-Ranges, Content-Length, Content-Type',
+        'Content-Range, Accept-Ranges, Content-Length, Content-Type, X-Stream-Error',
       );
       res.setHeader('Cache-Control', 'no-store');
 
       if (isHead || !upstream.body) {
         upstream.body?.cancel().catch(() => {});
+        activeUpstreamBody = null;
         res.end();
         return;
       }
 
       res.flushHeaders();
       const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream);
+      activeNodeStream = nodeStream;
       try {
         await pipeline(nodeStream, res);
       } catch (pipeErr) {
@@ -815,6 +1022,9 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
             res.end();
           }
         }
+      } finally {
+        activeNodeStream = null;
+        activeUpstreamBody = null;
       }
     } catch (err) {
       clearTimeout(connectTimer);
@@ -825,6 +1035,11 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         res.status(info.status).json({ error: info.message, code: info.code, detail: info.detail });
       } else {
         res.end();
+      }
+    } finally {
+      clearTimeout(connectTimer);
+      if (shouldGuardSlot && activeLiveStreams.get(slotKey)?.token === streamToken) {
+        activeLiveStreams.delete(slotKey);
       }
     }
   };

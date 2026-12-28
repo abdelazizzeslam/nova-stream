@@ -19,9 +19,13 @@ export interface StreamErrorDetails {
   message: string;
   mediaErrorCode?: number;
   isUnsupportedCodec?: boolean;
+  isConnectionLimit?: boolean;
   resolvedUrl?: string;
 }
 
+const RETRY_COOLDOWN_MS = 1500;
+const CONNECTION_LIMIT_RE =
+  /connection\s+limit\s+reached|connection_limit|max(?:imum)?\s+connections?\s+reached|too\s+many\s+connections/i;
 const UNSUPPORTED_CONTAINER_RE = /\.(mkv|avi|wmv|flv|m2ts|ts|divx|vob|mov)(\?|$)/i;
 const UNSUPPORTED_CODEC_MSG_RE = /codec|decode|format|not supported|demux|ac-?3|hevc|h\.?265|mkv/i;
 
@@ -186,10 +190,45 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
           }
           mpegtsRef.current = null;
         }
+        try {
+          video.pause();
+        } catch {
+          // ignore
+        }
         video.removeAttribute('src');
         video.load();
       } finally {
         isCleaningUp = false;
+      }
+    };
+
+    const emitConnectionLimit = (resolvedUrl: string) => {
+      cleanupEngines();
+      onFatalError?.('CONNECTION_LIMIT', {
+        message: 'CONNECTION_LIMIT',
+        isConnectionLimit: true,
+        isUnsupportedCodec: false,
+        resolvedUrl,
+      });
+    };
+
+    const checkProxyConnectionLimit = async (targetRawUrl: string): Promise<boolean> => {
+      if (activeRouteRef.current !== 'proxy') return false;
+      const effectiveProxyBase = resolveEffectiveProxyBase(customProxyBase);
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 1500) : null;
+      try {
+        const res = await fetch(
+          `${effectiveProxyBase}/api/stream/last-error?url=${encodeURIComponent(targetRawUrl)}`,
+          { cache: 'no-store', signal: ctrl?.signal },
+        );
+        if (!res.ok) return false;
+        const json = (await res.json()) as { code?: string | null };
+        return json?.code === 'CONNECTION_LIMIT';
+      } catch {
+        return false;
+      } finally {
+        if (timer !== null) window.clearTimeout(timer);
       }
     };
 
@@ -278,26 +317,55 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
         mpegtsRef.current = player;
         player.attachMediaElement(video);
         player.load();
-        player.on(mpegts.Events.ERROR, () => {
-          if (destroyed) return;
-          if (trySmartProxyFallback(targetRawUrl, true)) return;
-          if (retriesRef.current < 3) {
-            retriesRef.current += 1;
-            onReconnectNotice?.(retriesRef.current);
-            reconnectTimer = window.setTimeout(() => attachSource(targetRawUrl, true), 1500);
-          } else {
-            const message = 'MPEG-TS stream error';
-            onFatalError?.(message, {
-              message,
-              isUnsupportedCodec: isLikelyUnsupportedCodecError({
-                mediaType,
-                rawUrl: targetRawUrl,
-                errorMessage: message,
-              }),
-              resolvedUrl,
-            });
-          }
-        });
+        player.on(
+          mpegts.Events.ERROR,
+          (_errorType: string, _errorDetail: string, errorInfo?: { code?: number; msg?: string }) => {
+            if (destroyed) return;
+            if (
+              errorInfo?.code === 429 ||
+              CONNECTION_LIMIT_RE.test(String(errorInfo?.msg || ''))
+            ) {
+              emitConnectionLimit(resolvedUrl);
+              return;
+            }
+            const handleMpegtsFailure = () => {
+              if (destroyed) return;
+              if (trySmartProxyFallback(targetRawUrl, true)) return;
+              if (retriesRef.current < 3) {
+                retriesRef.current += 1;
+                cleanupEngines();
+                onReconnectNotice?.(retriesRef.current);
+                reconnectTimer = window.setTimeout(
+                  () => attachSource(targetRawUrl, true),
+                  RETRY_COOLDOWN_MS,
+                );
+              } else {
+                const message = 'MPEG-TS stream error';
+                onFatalError?.(message, {
+                  message,
+                  isUnsupportedCodec: isLikelyUnsupportedCodecError({
+                    mediaType,
+                    rawUrl: targetRawUrl,
+                    errorMessage: message,
+                  }),
+                  resolvedUrl,
+                });
+              }
+            };
+            if (activeRouteRef.current === 'proxy') {
+              void checkProxyConnectionLimit(targetRawUrl).then((isLimit) => {
+                if (destroyed) return;
+                if (isLimit) {
+                  emitConnectionLimit(resolvedUrl);
+                  return;
+                }
+                handleMpegtsFailure();
+              });
+              return;
+            }
+            handleMpegtsFailure();
+          },
+        );
         safePlay();
         return;
       }
@@ -347,6 +415,17 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
           hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => emitState());
           hls.on(Hls.Events.ERROR, (_ev, data) => {
             if (!data.fatal || destroyed) return;
+            const xhr = data.networkDetails as { getResponseHeader?: (k: string) => string | null } | undefined;
+            const xStreamErr = xhr?.getResponseHeader?.('X-Stream-Error') || '';
+            const respText = String(data.response?.text || '');
+            if (
+              data.response?.code === 429 ||
+              xStreamErr === 'CONNECTION_LIMIT' ||
+              CONNECTION_LIMIT_RE.test(respText)
+            ) {
+              emitConnectionLimit(resolvedUrl);
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaErrorRecovered) {
               hlsMediaErrorRecovered = true;
               hls.recoverMediaError();
@@ -361,7 +440,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
                   if (!destroyed && hlsRef.current) {
                     hlsRef.current.startLoad();
                   }
-                }, 1500);
+                }, RETRY_COOLDOWN_MS);
                 return;
               }
             }
@@ -418,61 +497,82 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       if (!video.getAttribute('src')) return;
 
       const curTarget = fallbackUsedRef.current && fallbackTsUrl ? fallbackTsUrl : rawUrl;
-      if (usingNativeWebOsHls) {
-        usingNativeWebOsHls = false;
-        // Keep hardware decoder via proxy fallback first on direct UA/CORS/redirect errors
-        if (trySmartProxyFallback(curTarget, false)) return;
-        nativeWebOsHlsFailed = true;
-        if (Hls.isSupported()) {
-          retriesRef.current = 0;
-          hlsMediaErrorRecovered = false;
-          attachSource(curTarget, false, initialRoute);
+      const continueNativeError = () => {
+        if (destroyed || isCleaningUp) return;
+        if (usingNativeWebOsHls) {
+          usingNativeWebOsHls = false;
+          // Keep hardware decoder via proxy fallback first on direct UA/CORS/redirect errors
+          if (trySmartProxyFallback(curTarget, false)) return;
+          nativeWebOsHlsFailed = true;
+          if (Hls.isSupported()) {
+            retriesRef.current = 0;
+            hlsMediaErrorRecovered = false;
+            attachSource(curTarget, false, initialRoute);
+            return;
+          }
+        }
+
+        if (trySmartProxyFallback(curTarget, fallbackUsedRef.current)) return;
+        if (fallbackTsUrl && !fallbackUsedRef.current) {
+          fallbackUsedRef.current = true;
+          attachSource(fallbackTsUrl, true);
           return;
         }
-      }
 
-      if (trySmartProxyFallback(curTarget, fallbackUsedRef.current)) return;
-      if (fallbackTsUrl && !fallbackUsedRef.current) {
-        fallbackUsedRef.current = true;
-        attachSource(fallbackTsUrl, true);
-        return;
-      }
-
-      const mediaErrorCode = video.error?.code;
-      const errorMessage = video.error?.message || 'Video playback failed';
-      const isUnsupportedCodec = isLikelyUnsupportedCodecError({
-        mediaType,
-        rawUrl: curTarget,
-        mediaErrorCode,
-        errorMessage,
-      });
-
-      const isHardFormatError =
-        mediaErrorCode === 3 ||
-        (mediaErrorCode === 4 && /\.(mkv|avi|wmv|flv|m2ts|ts)(\?|$)/i.test(curTarget));
-
-      if (mediaType !== 'live' && !webOs && isHardFormatError) {
-        onFatalError?.(errorMessage, {
-          message: errorMessage,
+        const mediaErrorCode = video.error?.code;
+        const errorMessage = video.error?.message || 'Video playback failed';
+        const isUnsupportedCodec = isLikelyUnsupportedCodecError({
+          mediaType,
+          rawUrl: curTarget,
           mediaErrorCode,
-          isUnsupportedCodec: true,
-          resolvedUrl: lastResolvedUrl,
+          errorMessage,
+        });
+
+        const isHardFormatError =
+          mediaErrorCode === 3 ||
+          (mediaErrorCode === 4 && /\.(mkv|avi|wmv|flv|m2ts|ts)(\?|$)/i.test(curTarget));
+
+        if (mediaType !== 'live' && !webOs && isHardFormatError) {
+          onFatalError?.(errorMessage, {
+            message: errorMessage,
+            mediaErrorCode,
+            isUnsupportedCodec: true,
+            resolvedUrl: lastResolvedUrl,
+          });
+          return;
+        }
+
+        if (retriesRef.current < 3) {
+          retriesRef.current += 1;
+          cleanupEngines();
+          onReconnectNotice?.(retriesRef.current);
+          reconnectTimer = window.setTimeout(
+            () => attachSource(rawUrl, fallbackUsedRef.current),
+            RETRY_COOLDOWN_MS,
+          );
+        } else {
+          onFatalError?.(errorMessage, {
+            message: errorMessage,
+            mediaErrorCode,
+            isUnsupportedCodec,
+            resolvedUrl: lastResolvedUrl,
+          });
+        }
+      };
+
+      if (activeRouteRef.current === 'proxy') {
+        void checkProxyConnectionLimit(curTarget).then((isLimit) => {
+          if (destroyed || isCleaningUp) return;
+          if (isLimit) {
+            emitConnectionLimit(lastResolvedUrl);
+            return;
+          }
+          continueNativeError();
         });
         return;
       }
 
-      if (retriesRef.current < 3) {
-        retriesRef.current += 1;
-        onReconnectNotice?.(retriesRef.current);
-        reconnectTimer = window.setTimeout(() => attachSource(rawUrl, fallbackUsedRef.current), 1500);
-      } else {
-        onFatalError?.(errorMessage, {
-          message: errorMessage,
-          mediaErrorCode,
-          isUnsupportedCodec,
-          resolvedUrl: lastResolvedUrl,
-        });
-      }
+      continueNativeError();
     };
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
