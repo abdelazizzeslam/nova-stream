@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   List,
   Maximize,
   Maximize2,
@@ -29,10 +30,15 @@ import {
   formatDurationSeconds,
   resolveInitialStreamRoute,
 } from '../../utils/xtream';
-import { isDirectStandaloneApp, isWebOsApp } from '../../utils/platform';
+import { isAndroidDevice, isDirectStandaloneApp, isWebOsApp } from '../../utils/platform';
 import { useKeyInterceptor } from '../../hooks/useSpatialNavigation';
 import { ListScrollControls } from '../Common/ListScrollControls';
-import { StreamVideo, type StreamErrorDetails, type TrackOption } from './StreamVideo';
+import {
+  buildAndroidIntentUrl,
+  StreamVideo,
+  type StreamErrorDetails,
+  type TrackOption,
+} from './StreamVideo';
 
 export const VideoPlayerOverlay: React.FC = () => {
   const lang = useAppStore((s) => s.language);
@@ -82,7 +88,9 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [playbackError, setPlaybackError] = useState<StreamErrorDetails | null>(null);
   const [copiedVlcUrl, setCopiedVlcUrl] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [manualRoute, setManualRoute] = useState<StreamRoute | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
   const [routeOverride, setRouteOverride] = useState<{
     key: string;
     route: StreamRoute;
@@ -114,6 +122,19 @@ export const VideoPlayerOverlay: React.FC = () => {
       setRouteOverride(null);
     }
   }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode, retryNonce]);
+
+  useEffect(() => {
+    setManualRoute(null);
+  }, [playerRequest?.id, playerRequest?.rawUrl, defaultAspectRatio, playbackMode]);
+
+  useEffect(() => {
+    if (!playbackError) return;
+    const timer = window.setTimeout(() => {
+      const firstAction = errorBannerRef.current?.querySelector<HTMLElement>('[data-focusable="true"]');
+      firstAction?.focus({ preventScroll: true });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [playbackError]);
 
   useEffect(() => {
     return () => {
@@ -618,7 +639,7 @@ export const VideoPlayerOverlay: React.FC = () => {
         }}
       >
         <StreamVideo
-          key={`${playerRequest.id}:${playerRequest.rawUrl}:${retryNonce}`}
+          key={`${playerRequest.id}:${playerRequest.rawUrl}:${manualRoute ?? 'auto'}:${retryNonce}`}
           rawUrl={playerRequest.rawUrl}
           fallbackTsUrl={playerRequest.fallbackTsUrl}
           mediaType={playerRequest.mediaType}
@@ -626,6 +647,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           volume={volume}
           aspectRatio={aspectRatio}
           resumePosition={playerRequest.resumePosition}
+          forcedRoute={manualRoute}
           videoRefExternal={videoRef}
           onRouteChange={(route) => setRouteOverride({ key: routeKey, route })}
           onSelectTrackController={(ctrl) => {
@@ -656,9 +678,11 @@ export const VideoPlayerOverlay: React.FC = () => {
             addToast(
               info.isConnectionLimit
                 ? t.connectionLimitTitle
-                : info.isUnsupportedCodec
-                  ? t.codecUnsupportedTitle
-                  : t.reconnectFailed,
+                : info.isProviderBlocked
+                  ? t.providerBlockedTitle
+                  : info.isUnsupportedCodec
+                    ? t.codecUnsupportedTitle
+                    : t.reconnectFailed,
               'error',
             );
           }}
@@ -806,80 +830,142 @@ export const VideoPlayerOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Playback / Unsupported-Codec Error Banner */}
-      {playbackError && (
-        <div
-          data-testid="player-error-banner"
-          onClick={(e) => e.stopPropagation()}
-          className="relative z-20 self-center glass-card-elevated rounded-2xl p-5 max-w-lg w-[calc(100%-2rem)] mx-4 border border-rose-500/40 bg-[#0B1220]/95 shadow-2xl space-y-3"
-        >
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 shrink-0">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h3 className="text-sm sm:text-base font-extrabold text-white">
-                {playbackError.isConnectionLimit
-                  ? t.connectionLimitTitle
-                  : playbackError.isUnsupportedCodec
-                    ? t.codecUnsupportedTitle
-                    : t.reconnectFailed}
-              </h3>
-              {playbackError.isConnectionLimit ? (
-                <p className="text-xs leading-relaxed text-amber-200">
-                  {t.connectionLimitHint}
-                </p>
-              ) : (
-                playerRequest.mediaType !== 'live' && (
-                  <p className="text-xs leading-relaxed text-slate-300">
-                    {playbackError.isUnsupportedCodec
-                      ? t.codecUnsupportedHint
-                      : t.vodPlaybackFailedHint}
-                  </p>
-                )
-              )}
-            </div>
-          </div>
+      {/* Playback / Unsupported-Codec / Blocked Error Banner */}
+      {playbackError && (() => {
+        const androidIntentUrl = isAndroidDevice()
+          ? buildAndroidIntentUrl(playerRequest.rawUrl)
+          : null;
+        const reasonBadge = playbackError.isConnectionLimit
+          ? 'CONNECTION_LIMIT'
+          : playbackError.isProviderBlocked
+            ? 'PROVIDER_BLOCKED'
+            : playbackError.reasonCode === 'CODEC_OR_MIXED_CONTENT' || playbackError.isUnsupportedCodec
+              ? 'CODEC/MIXED_CONTENT'
+              : 'NETWORK_ERROR';
+        const diagParts = [
+          reasonBadge,
+          playbackError.container,
+          playbackError.videoWidthZero ? 'videoWidth=0' : undefined,
+          playbackError.mediaErrorCode !== undefined ? `MediaError #${playbackError.mediaErrorCode}` : undefined,
+        ].filter(Boolean);
 
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {playerRequest.mediaType !== 'live' && !isWebOsApp() && !playbackError.isConnectionLimit && (
+        return (
+          <div
+            ref={errorBannerRef}
+            data-testid="player-error-banner"
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-20 self-center glass-card-elevated rounded-2xl p-5 max-w-xl w-[calc(100%-2rem)] mx-4 border border-rose-500/40 bg-[#0B1220]/95 shadow-2xl space-y-3"
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  {playbackError.isConnectionLimit
+                    ? t.connectionLimitTitle
+                    : playbackError.isProviderBlocked
+                      ? t.providerBlockedTitle
+                      : playbackError.isUnsupportedCodec
+                        ? t.codecUnsupportedTitle
+                        : t.reconnectFailed}
+                </h3>
+                {playbackError.isConnectionLimit ? (
+                  <p className="text-xs leading-relaxed text-amber-200">
+                    {t.connectionLimitHint}
+                  </p>
+                ) : playbackError.isProviderBlocked ? (
+                  <p className="text-xs leading-relaxed text-amber-200">
+                    {t.providerBlockedHint}
+                  </p>
+                ) : (
+                  playerRequest.mediaType !== 'live' && (
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      {playbackError.isUnsupportedCodec
+                        ? t.vodBlackScreenHint
+                        : t.vodPlaybackFailedHint}
+                    </p>
+                  )
+                )}
+                <div
+                  dir="ltr"
+                  data-testid="player-error-diagnostic"
+                  className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-mono text-rose-200"
+                >
+                  {diagParts.join(' • ')}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
                 data-focusable="true"
-                data-testid="btn-copy-vlc-url"
-                onClick={() => void copyStreamUrlForVlc()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold"
+                data-testid="btn-retry-proxy"
+                onClick={() => {
+                  setPlaybackError(null);
+                  setBuffering(true);
+                  setManualRoute('proxy');
+                  setRouteOverride({ key: routeKey, route: 'proxy' });
+                  setRetryNonce((n) => n + 1);
+                }}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold"
               >
-                {copiedVlcUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedVlcUrl ? t.copiedShort : t.copyStreamUrlVlc}</span>
+                <RefreshCw className="w-4 h-4" />
+                <span>{t.retryViaProxy}</span>
               </button>
-            )}
-            <button
-              type="button"
-              data-focusable="true"
-              data-testid="btn-player-retry"
-              onClick={() => {
-                setPlaybackError(null);
-                setBuffering(true);
-                setRetryNonce((n) => n + 1);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>{t.retryPlayback}</span>
-            </button>
-            <button
-              type="button"
-              data-focusable="true"
-              onClick={() => closePlayer()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 text-xs font-bold"
-            >
-              <X className="w-4 h-4" />
-              <span>{t.close}</span>
-            </button>
+              <button
+                type="button"
+                data-focusable="true"
+                data-testid="btn-retry-direct"
+                onClick={() => {
+                  setPlaybackError(null);
+                  setBuffering(true);
+                  setManualRoute('direct');
+                  setRouteOverride({ key: routeKey, route: 'direct' });
+                  setRetryNonce((n) => n + 1);
+                }}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+              >
+                <Play className="w-4 h-4" />
+                <span>{t.retryDirect}</span>
+              </button>
+              {playerRequest.mediaType !== 'live' && androidIntentUrl && !playbackError.isConnectionLimit && (
+                <a
+                  href={androidIntentUrl}
+                  data-focusable="true"
+                  data-testid="btn-open-external-player"
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>{t.openExternalPlayer}</span>
+                </a>
+              )}
+              {playerRequest.mediaType !== 'live' && !isWebOsApp() && !playbackError.isConnectionLimit && (
+                <button
+                  type="button"
+                  data-focusable="true"
+                  data-testid="btn-copy-vlc-url"
+                  onClick={() => void copyStreamUrlForVlc()}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+                >
+                  {copiedVlcUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedVlcUrl ? t.copiedShort : t.copyStreamUrlVlc}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => closePlayer()}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 text-xs font-bold"
+              >
+                <X className="w-4 h-4" />
+                <span>{t.close}</span>
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Next Episode 10-second Auto-Play Overlay */}
       {nextEpCountdown !== null && playerRequest.nextEpisode && (

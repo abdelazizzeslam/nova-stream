@@ -609,4 +609,112 @@ describe('Proxy Server Integration against Mock Xtream Server', () => {
       await new Promise<void>((r) => liveServer.close(() => r()));
     }
   });
+
+  it('proxies VOD Range (206) over 302 redirect with IPTV User-Agent and never aborts concurrent VOD streams', async () => {
+    const payload = Buffer.alloc(64, 0x56);
+    const seenUAs: string[] = [];
+    const vodServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        seenUAs.push(req.headers['user-agent'] || '');
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (u.pathname === '/movie/u/p/77.mkv') {
+          res.writeHead(302, { Location: '/cdn/77.mkv' });
+          res.end();
+          return;
+        }
+        if (u.pathname === '/cdn/77.mkv' || u.pathname === '/movie/u/p/88.mp4') {
+          const range = req.headers.range;
+          if (range === 'bytes=0-15') {
+            res.writeHead(206, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Range': `bytes 0-15/${payload.length}`,
+              'Content-Length': '16',
+              'Accept-Ranges': 'bytes',
+            });
+            res.end(payload.subarray(0, 16));
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(payload.length),
+            'Accept-Ranges': 'bytes',
+          });
+          res.write(payload.subarray(0, 16));
+          setTimeout(() => {
+            if (!res.writableEnded && !res.destroyed) {
+              res.end(payload.subarray(16));
+            }
+          }, 120);
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const port = (vodServer.address() as AddressInfo).port;
+      const mkvUrl = `http://127.0.0.1:${port}/movie/u/p/77.mkv`;
+      const mp4Url = `http://127.0.0.1:${port}/movie/u/p/88.mp4`;
+
+      const rangeRes = await fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(mkvUrl)}`, {
+        headers: { Range: 'bytes=0-15' },
+      });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('content-range')).toBe('bytes 0-15/64');
+      expect(rangeRes.headers.get('accept-ranges')).toBe('bytes');
+      expect(rangeRes.headers.get('content-length')).toBe('16');
+      expect(rangeRes.headers.get('content-type')).toBe('video/x-matroska');
+      expect((await rangeRes.arrayBuffer()).byteLength).toBe(16);
+      expect(seenUAs[0]).toBe('IPTVSmartersPro');
+      expect(seenUAs[1]).toBe('IPTVSmartersPro');
+
+      // Concurrent VOD streams must NEVER abort each other (unlike live slot guard)
+      const [c1, c2] = await Promise.all([
+        fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(mkvUrl)}`),
+        fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(mp4Url)}`),
+      ]);
+      expect(c1.status).toBe(200);
+      expect(c2.status).toBe(200);
+      expect(c2.headers.get('content-type')).toBe('video/mp4');
+      expect((await c1.arrayBuffer()).byteLength).toBe(64);
+      expect((await c2.arrayBuffer()).byteLength).toBe(64);
+    } finally {
+      await new Promise<void>((r) => vodServer.close(() => r()));
+    }
+  });
+
+  it('returns 403 PROVIDER_BLOCKED and records last-error when upstream blocks all User-Agents', async () => {
+    const seenUAs: string[] = [];
+    const blockServer = await new Promise<http.Server>((resolve) => {
+      const srv = http.createServer((req, res) => {
+        seenUAs.push(req.headers['user-agent'] || '');
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Access Denied');
+      });
+      srv.listen(0, '127.0.0.1', () => resolve(srv));
+    });
+
+    try {
+      const port = (blockServer.address() as AddressInfo).port;
+      const target = `http://127.0.0.1:${port}/series/u/p/55.mkv`;
+      const res = await fetch(`${proxyUrl}/api/stream?url=${encodeURIComponent(target)}`);
+      expect(res.status).toBe(403);
+      expect(res.headers.get('x-stream-error')).toBe('PROVIDER_BLOCKED');
+      const body = (await res.json()) as { code: string };
+      expect(body.code).toBe('PROVIDER_BLOCKED');
+      expect(seenUAs.length).toBeGreaterThanOrEqual(2);
+      expect(seenUAs[0]).toBe('IPTVSmartersPro');
+
+      const errLookup = await fetch(
+        `${proxyUrl}/api/stream/last-error?url=${encodeURIComponent(target)}`,
+      );
+      expect(errLookup.status).toBe(200);
+      const errJson = (await errLookup.json()) as { code: string | null };
+      expect(errJson.code).toBe('PROVIDER_BLOCKED');
+    } finally {
+      await new Promise<void>((r) => blockServer.close(() => r()));
+    }
+  });
 });

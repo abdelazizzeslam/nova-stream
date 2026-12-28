@@ -2,6 +2,7 @@ import {
   DEFAULT_WEBOS_BACKEND_URL,
   getPlatformName,
   isDirectStandaloneApp,
+  isLgTvBrowser,
   isWebOsApp,
 } from '../utils/platform';
 
@@ -191,7 +192,7 @@ export function detectDeviceType(env?: {
         ? navigator.userAgent || ''
         : '';
 
-  if (/web0s|webos/i.test(ua)) return 'lg_tv';
+  if (isLgTvBrowser(ua)) return 'lg_tv';
   if (/android tv|googletv|bravia|aft[a-z0-9]|smart-tv|smarttv|tizen|hbbtv|shield|mibox/i.test(ua)) {
     return 'android_tv';
   }

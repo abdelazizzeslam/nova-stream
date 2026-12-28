@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('mpegts.js', () => ({
   default: {
@@ -35,6 +37,10 @@ import { CATALOG_CACHE_TTL_MS, shouldAutoSyncCatalog } from '../services/cache';
 import { CategoryLruCache } from '../services/categoryLru';
 import {
   DEFAULT_WEBOS_BACKEND_URL,
+  isAndroidDevice,
+  isLgTvBrowser,
+  isLgTvDevice,
+  isTvMode,
   isWebOsApp,
   resolveEffectiveProxyBase,
 } from '../utils/platform';
@@ -45,8 +51,14 @@ import {
   sanitizePlaylistLabel,
 } from '../services/device';
 import {
+  buildAndroidIntentUrl,
+  deriveMp4FallbackUrl,
+  getNextVodRecoveryStep,
   isLikelyUnsupportedCodecError,
+  isVodVideoStalledOrBlackScreen,
   shouldUseWebOsNativePlayback,
+  StreamVideo,
+  VOD_WATCHDOG_MS,
 } from '../components/Player/StreamVideo';
 import { useAppStore } from '../store/useAppStore';
 
@@ -666,5 +678,135 @@ describe('LG webOS Native Playback First & Unsupported Codec Detection', () => {
         errorMessage: 'codec error',
       }),
     ).toBe(false);
+  });
+});
+
+describe('LG TV Built-In Browser Detection & Direct VOD Watchdog Recovery', () => {
+  it('classifies LG Smart TV built-in browsers as lg_tv (never android_tv)', () => {
+    const lgUAs = [
+      'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36 WebAppManager',
+      'Mozilla/5.0 (Linux; NetCast; U) AppleWebKit/537.31 (KHTML, like Gecko) Chrome/38.0.2125.122 Safari/537.31',
+      'Mozilla/5.0 (X11; Linux x86_64) LG Browser SmartTV',
+      'Mozilla/5.0 (SMART-TV; Linux; LGE) AppleWebKit/537.36 Chrome/94.0.4606.128 Safari/537.36',
+    ];
+    for (const ua of lgUAs) {
+      expect(isLgTvBrowser(ua)).toBe(true);
+      expect(isLgTvDevice({}, ua)).toBe(true);
+      expect(isTvMode({}, ua)).toBe(true);
+      expect(isAndroidDevice(ua)).toBe(false);
+      expect(detectDeviceType({ isWebOs: false, platformName: 'web', userAgent: ua })).toBe('lg_tv');
+    }
+
+    const shieldUa =
+      'Mozilla/5.0 (Linux; Android 11; SHIELD Android TV Build/RQ1A.210105.003) AppleWebKit/537.36 Chrome/91.0.4472.120 Mobile Safari/537.36';
+    expect(isLgTvBrowser(shieldUa)).toBe(false);
+    expect(isAndroidDevice(shieldUa)).toBe(true);
+    expect(detectDeviceType({ isWebOs: false, platformName: 'web', userAgent: shieldUa })).toBe(
+      'android_tv',
+    );
+  });
+
+  it('renders Direct VOD <video> with preload="auto", playsInline, and NEVER crossOrigin', () => {
+    const html = renderToStaticMarkup(
+      createElement(StreamVideo, {
+        rawUrl: 'https://cdn.example.com/series/u/p/42.mp4',
+        mediaType: 'episode',
+      }),
+    );
+    expect(html).toContain('<video');
+    expect(html).toContain('preload="auto"');
+    expect(html.toLowerCase()).toContain('playsinline');
+    expect(html.toLowerCase()).not.toContain('crossorigin');
+  });
+
+  it('implements 8s black-screen watchdog (videoWidth=0) and .mkv -> .mp4 -> proxy -> fail chain', () => {
+    expect(VOD_WATCHDOG_MS).toBe(8000);
+
+    // Stalled before readyState 2
+    expect(
+      isVodVideoStalledOrBlackScreen({ readyState: 0, paused: false, ended: false, videoWidth: 0 }),
+    ).toBe(true);
+    // Audio-only black screen: playing with readyState 4 but videoWidth === 0
+    expect(
+      isVodVideoStalledOrBlackScreen({ readyState: 4, paused: false, ended: false, videoWidth: 0 }),
+    ).toBe(true);
+    // Healthy video
+    expect(
+      isVodVideoStalledOrBlackScreen({ readyState: 4, paused: false, ended: false, videoWidth: 1920 }),
+    ).toBe(false);
+
+    expect(deriveMp4FallbackUrl('https://host/series/u/p/99.mkv?token=1')).toBe(
+      'https://host/series/u/p/99.mp4?token=1',
+    );
+    expect(deriveMp4FallbackUrl('https://host/series/u/p/99.mp4')).toBeNull();
+
+    // Step 1: .mkv -> .mp4
+    expect(
+      getNextVodRecoveryStep({
+        originalUrl: 'http://host/series/u/p/99.mkv',
+        currentUrl: 'http://host/series/u/p/99.mkv',
+        currentRoute: 'direct',
+        triedMp4Variant: false,
+        triedProxyFallback: false,
+        isNativeStandalone: false,
+        proxyBlockedOrLimited: false,
+      }),
+    ).toEqual({
+      action: 'mp4_variant',
+      nextUrl: 'http://host/series/u/p/99.mp4',
+      nextRoute: 'direct',
+    });
+
+    // Step 2: proxy fallback after .mp4 variant fails
+    expect(
+      getNextVodRecoveryStep({
+        originalUrl: 'http://host/series/u/p/99.mkv',
+        currentUrl: 'http://host/series/u/p/99.mp4',
+        currentRoute: 'direct',
+        triedMp4Variant: true,
+        triedProxyFallback: false,
+        isNativeStandalone: false,
+        proxyBlockedOrLimited: false,
+      }),
+    ).toEqual({
+      action: 'proxy_fallback',
+      nextUrl: 'http://host/series/u/p/99.mkv',
+      nextRoute: 'proxy',
+    });
+
+    // Step 3: fail when proxy already tried or blocked/limited
+    expect(
+      getNextVodRecoveryStep({
+        originalUrl: 'http://host/series/u/p/99.mkv',
+        currentUrl: 'http://host/series/u/p/99.mp4',
+        currentRoute: 'proxy',
+        triedMp4Variant: true,
+        triedProxyFallback: true,
+        isNativeStandalone: false,
+        proxyBlockedOrLimited: false,
+      }),
+    ).toEqual({ action: 'fail' });
+    expect(
+      getNextVodRecoveryStep({
+        originalUrl: 'http://host/series/u/p/99.mp4',
+        currentUrl: 'http://host/series/u/p/99.mp4',
+        currentRoute: 'direct',
+        triedMp4Variant: false,
+        triedProxyFallback: false,
+        isNativeStandalone: false,
+        proxyBlockedOrLimited: true,
+      }),
+    ).toEqual({ action: 'fail' });
+  });
+
+  it('builds Android intent:// URIs for external players (VLC / MX)', () => {
+    expect(buildAndroidIntentUrl('http://host:8080/movie/u/p/1.mkv')).toBe(
+      'intent://host:8080/movie/u/p/1.mkv#Intent;scheme=http;type=video/*;end',
+    );
+    expect(buildAndroidIntentUrl('https://cdn.example.com/series/u/p/2.mp4')).toBe(
+      'intent://cdn.example.com/series/u/p/2.mp4#Intent;scheme=https;type=video/*;end',
+    );
+    expect(buildAndroidIntentUrl('javascript:alert(1)')).toBeNull();
+    expect(buildAndroidIntentUrl('')).toBeNull();
   });
 });

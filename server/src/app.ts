@@ -161,6 +161,12 @@ const LARGE_CATALOG_ACTIONS = new Set([
   'get_vod_categories',
   'get_series_categories',
 ]);
+const STREAM_USER_AGENTS = [
+  'IPTVSmartersPro',
+  'VLC/3.0.20 LibVLC/3.0.20',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+] as const;
+
 const UPSTREAM_HEADERS: Record<string, string> = {
   'User-Agent': DEFAULT_USER_AGENT,
   Accept: '*/*',
@@ -193,7 +199,9 @@ function isLiveSlotCandidate(urlStr: string): {
   try {
     const parsed = new URL(urlStr);
     const upstreamHost = parsed.host.toLowerCase();
-    const isVodPath = /\/(?:movie|series)\//i.test(parsed.pathname);
+    const isVodPath =
+      /\/(?:movie|series)\//i.test(parsed.pathname) ||
+      /\.(?:mp4|mkv|avi|mov|m4v|webm|ogv|flv|wmv)(\?|$)/i.test(parsed.pathname);
     const isHlsSegment = /(?:^|\/)seg\d+\.ts$/i.test(parsed.pathname);
     const isLive =
       !isVodPath &&
@@ -879,28 +887,98 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       }
     };
 
-    const headers: Record<string, string> = {
-      ...UPSTREAM_HEADERS,
+    const respondProviderBlocked = (statusCode: number, detail: string) => {
+      recentStreamErrors.set(errorKey, { code: 'PROVIDER_BLOCKED', at: Date.now() });
+      console.error(`[Proxy /api/stream] PROVIDER_BLOCKED (${statusCode}) from ${safeTarget}: ${detail}`);
+      if (!res.headersSent) {
+        res.status(statusCode);
+        res.setHeader('X-Stream-Error', 'PROVIDER_BLOCKED');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type, X-Stream-Error',
+        );
+        res.json({
+          error: 'PROVIDER_BLOCKED',
+          code: 'PROVIDER_BLOCKED',
+          upstreamStatus: statusCode,
+          detail,
+        });
+      } else {
+        res.end();
+      }
+    };
+
+    const baseHeaders: Record<string, string> = {
+      Accept: '*/*',
       'Accept-Encoding': 'identity',
     };
     if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
-      headers.Range = req.headers.range.trim();
+      baseHeaders.Range = req.headers.range.trim();
     }
     if (typeof req.headers['if-range'] === 'string' && req.headers['if-range'].trim()) {
-      headers['If-Range'] = req.headers['if-range'].trim();
+      baseHeaders['If-Range'] = req.headers['if-range'].trim();
     }
 
     try {
-      const { upstream, finalUrl } = await fetchStreamWithRedirects(targetUrl, {
-        method: isHead ? 'HEAD' : 'GET',
-        headers,
-        signal: controller.signal,
-      });
-      clearTimeout(connectTimer);
-      activeUpstreamBody = upstream.body as { cancel: () => Promise<unknown> } | null;
+      let upstream: globalThis.Response | null = null;
+      let finalUrl = targetUrl;
+      let lastBlocked: { status: number; detail: string } | null = null;
 
-      if (clientClosed) {
-        abortUpstream();
+      for (let uaIdx = 0; uaIdx < STREAM_USER_AGENTS.length; uaIdx++) {
+        const ua = STREAM_USER_AGENTS[uaIdx];
+        const attempt = await fetchStreamWithRedirects(targetUrl, {
+          method: isHead ? 'HEAD' : 'GET',
+          headers: { ...baseHeaders, 'User-Agent': ua },
+          signal: controller.signal,
+        });
+        const candUpstream = attempt.upstream;
+        finalUrl = attempt.finalUrl;
+        activeUpstreamBody = candUpstream.body as { cancel: () => Promise<unknown> } | null;
+
+        if (clientClosed) {
+          abortUpstream();
+          return;
+        }
+
+        if (
+          candUpstream.status === 401 ||
+          candUpstream.status === 403 ||
+          candUpstream.status === 451
+        ) {
+          const snippet = isHead
+            ? ''
+            : (await candUpstream.text().catch(() => '')).slice(0, 2048);
+          if (isHead) {
+            candUpstream.body?.cancel().catch(() => {});
+          }
+          activeUpstreamBody = null;
+          if (isConnectionLimitText(snippet)) {
+            clearTimeout(connectTimer);
+            respondConnectionLimit();
+            return;
+          }
+          const preview = snippet.slice(0, 160).replace(/\s+/g, ' ');
+          lastBlocked = {
+            status: candUpstream.status,
+            detail: `Upstream stream returned HTTP ${candUpstream.status}${preview ? `: ${preview}` : ''}`,
+          };
+          if (uaIdx + 1 < STREAM_USER_AGENTS.length) {
+            continue;
+          }
+          clearTimeout(connectTimer);
+          respondProviderBlocked(lastBlocked.status, lastBlocked.detail);
+          return;
+        }
+
+        upstream = candUpstream;
+        break;
+      }
+
+      clearTimeout(connectTimer);
+      if (!upstream) {
+        respondProviderBlocked(lastBlocked?.status ?? 403, lastBlocked?.detail || 'Provider blocked stream');
         return;
       }
 
@@ -927,7 +1005,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           respondConnectionLimit();
           return;
         }
-        if (upstream.status === 403 || upstream.status === 401 || upstream.status === 503) {
+        if (upstream.status === 503) {
           const snippet = (await upstream.text().catch(() => '')).slice(0, 2048);
           activeUpstreamBody = null;
           if (isConnectionLimitText(snippet)) {
@@ -987,6 +1065,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         !isHead &&
         upstream.status === 200 &&
         Boolean(upstream.body) &&
+        !baseContentType.startsWith('image/') &&
         (baseContentType.startsWith('text/') ||
           baseContentType === 'application/json' ||
           (Number.isFinite(contentLengthNum) &&
@@ -998,8 +1077,20 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       if (shouldInspectSmallBody) {
         const buf = Buffer.from(await upstream.arrayBuffer());
         activeUpstreamBody = null;
-        if (buf.length <= 4096 && isConnectionLimitText(buf.toString('utf8'))) {
+        const smallText = buf.length <= 4096 ? buf.toString('utf8') : '';
+        if (smallText && isConnectionLimitText(smallText)) {
           respondConnectionLimit();
+          return;
+        }
+        if (
+          smallText &&
+          !/^<svg\b/i.test(smallText.replace(/^\uFEFF/, '').trimStart()) &&
+          isBlockedHtmlResponse(smallText)
+        ) {
+          respondProviderBlocked(
+            502,
+            `Cloudflare/HTML block page returned (HTTP ${upstream.status}): ${smallText.slice(0, 160).replace(/\s+/g, ' ')}`,
+          );
           return;
         }
         res.status(upstream.status);

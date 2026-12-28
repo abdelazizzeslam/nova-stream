@@ -34,11 +34,57 @@ export function isWebOsApp(winObj?: WebOsWindowLike): boolean {
   }
 }
 
-export function isTvMode(winObj?: WebOsWindowLike): boolean {
-  if (isWebOsApp(winObj)) return true;
+export function isLgTvBrowser(userAgent?: string): boolean {
   try {
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-    return /web0s|webos|smart-tv|smarttv|tizen|android tv|googletv|bravia|aft|hbbtv/i.test(ua);
+    const ua =
+      userAgent !== undefined
+        ? userAgent
+        : typeof navigator !== 'undefined'
+          ? navigator.userAgent || ''
+          : '';
+    if (!ua) return false;
+    if (/web0s|webos|netcast|lg\s*browser|webappmanager/i.test(ua)) return true;
+    if (/\blge\b/i.test(ua)) return true;
+    if (/\blg[\s_-]?(?:smart|tv|netcast|webos|oled|uhd|nano)\b/i.test(ua)) return true;
+    if (/smart-?tv|hbbtv/i.test(ua) && /\blg(?:e|\b)/i.test(ua)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isLgTvDevice(winObj?: WebOsWindowLike, userAgent?: string): boolean {
+  return isWebOsApp(winObj) || isLgTvBrowser(userAgent);
+}
+
+export function isAndroidDevice(userAgent?: string): boolean {
+  if (isLgTvDevice(undefined, userAgent)) return false;
+  if (userAgent === undefined && getPlatformName() === 'android') return true;
+  try {
+    const ua =
+      userAgent !== undefined
+        ? userAgent
+        : typeof navigator !== 'undefined'
+          ? navigator.userAgent || ''
+          : '';
+    return /\bandroid\b/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
+export function isTvMode(winObj?: WebOsWindowLike, userAgent?: string): boolean {
+  if (isLgTvDevice(winObj, userAgent)) return true;
+  try {
+    const ua =
+      userAgent !== undefined
+        ? userAgent
+        : typeof navigator !== 'undefined'
+          ? navigator.userAgent || ''
+          : '';
+    return /web0s|webos|netcast|lg\s*browser|\blge\b|webappmanager|smart-tv|smarttv|tizen|android tv|googletv|bravia|aft|hbbtv/i.test(
+      ua,
+    );
   } catch {
     return false;
   }

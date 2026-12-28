@@ -7,7 +7,7 @@ import {
   resolveStreamUrl,
   shouldFallbackToProxy,
 } from '../../utils/xtream';
-import { isDirectStandaloneApp, isWebOsApp, resolveEffectiveProxyBase } from '../../utils/platform';
+import { isDirectStandaloneApp, isLgTvDevice, resolveEffectiveProxyBase } from '../../utils/platform';
 import { useAppStore } from '../../store/useAppStore';
 
 export interface TrackOption {
@@ -15,19 +15,102 @@ export interface TrackOption {
   label: string;
 }
 
+export type StreamErrorReasonCode =
+  | 'CONNECTION_LIMIT'
+  | 'PROVIDER_BLOCKED'
+  | 'CODEC_OR_MIXED_CONTENT'
+  | 'NETWORK_ERROR';
+
 export interface StreamErrorDetails {
   message: string;
+  reasonCode?: StreamErrorReasonCode;
   mediaErrorCode?: number;
   isUnsupportedCodec?: boolean;
   isConnectionLimit?: boolean;
+  isProviderBlocked?: boolean;
+  videoWidthZero?: boolean;
+  container?: string;
   resolvedUrl?: string;
 }
 
+export const VOD_WATCHDOG_MS = 8000;
 const RETRY_COOLDOWN_MS = 1500;
 const CONNECTION_LIMIT_RE =
   /connection\s+limit\s+reached|connection_limit|max(?:imum)?\s+connections?\s+reached|too\s+many\s+connections/i;
 const UNSUPPORTED_CONTAINER_RE = /\.(mkv|avi|wmv|flv|m2ts|ts|divx|vob|mov)(\?|$)/i;
 const UNSUPPORTED_CODEC_MSG_RE = /codec|decode|format|not supported|demux|ac-?3|hevc|h\.?265|mkv/i;
+
+export function deriveMp4FallbackUrl(rawUrl: string): string | null {
+  if (!rawUrl || !/\.mkv(\?.*|#.*)?$/i.test(rawUrl)) return null;
+  return rawUrl.replace(/\.mkv(\?.*|#.*)?$/i, '.mp4$1');
+}
+
+export function buildAndroidIntentUrl(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const scheme = parsed.protocol.slice(0, -1);
+    const rest = parsed.href.slice(parsed.protocol.length + 2);
+    return `intent://${rest}#Intent;scheme=${scheme};type=video/*;end`;
+  } catch {
+    return null;
+  }
+}
+
+export function extractStreamContainer(rawUrl: string): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const pathname = new URL(rawUrl).pathname;
+    const match = /\.([a-z0-9]{2,5})$/i.exec(pathname);
+    return match ? match[1].toUpperCase() : undefined;
+  } catch {
+    const match = /\.([a-z0-9]{2,5})(?:[?#]|$)/i.exec(rawUrl);
+    return match ? match[1].toUpperCase() : undefined;
+  }
+}
+
+export function isVodVideoStalledOrBlackScreen(state: {
+  readyState: number;
+  paused: boolean;
+  ended: boolean;
+  videoWidth: number;
+}): boolean {
+  return state.readyState < 2 || (!state.paused && !state.ended && state.videoWidth === 0);
+}
+
+export type VodRecoveryStep =
+  | { action: 'mp4_variant'; nextUrl: string; nextRoute: StreamRoute }
+  | { action: 'proxy_fallback'; nextUrl: string; nextRoute: 'proxy' }
+  | { action: 'fail' };
+
+export function getNextVodRecoveryStep(ctx: {
+  originalUrl: string;
+  currentUrl: string;
+  currentRoute: StreamRoute;
+  triedMp4Variant: boolean;
+  triedProxyFallback: boolean;
+  isNativeStandalone: boolean;
+  proxyBlockedOrLimited: boolean;
+}): VodRecoveryStep {
+  if (!ctx.triedMp4Variant) {
+    const mp4Url = deriveMp4FallbackUrl(ctx.currentUrl);
+    if (mp4Url) {
+      return { action: 'mp4_variant', nextUrl: mp4Url, nextRoute: ctx.currentRoute };
+    }
+  }
+  if (
+    !ctx.triedProxyFallback &&
+    !ctx.isNativeStandalone &&
+    !ctx.proxyBlockedOrLimited &&
+    ctx.currentRoute !== 'proxy'
+  ) {
+    return { action: 'proxy_fallback', nextUrl: ctx.originalUrl, nextRoute: 'proxy' };
+  }
+  return { action: 'fail' };
+}
 
 export function shouldUseWebOsNativePlayback(options: {
   isWebOs: boolean;
@@ -67,6 +150,7 @@ export interface StreamVideoProps {
   aspectRatio?: AspectRatioMode;
   resumePosition?: number;
   autoPlay?: boolean;
+  forcedRoute?: StreamRoute | null;
   className?: string;
   videoRefExternal?: React.MutableRefObject<HTMLVideoElement | null>;
   onRouteChange?: (route: StreamRoute) => void;
@@ -101,6 +185,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
   aspectRatio = 'fit',
   resumePosition = 0,
   autoPlay = true,
+  forcedRoute = null,
   className = '',
   videoRefExternal,
   onRouteChange,
@@ -144,12 +229,15 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     if (!video || !rawUrl) return;
 
     const native = isDirectStandaloneApp();
-    const webOs = isWebOsApp();
+    const lgTv = isLgTvDevice();
+    const isVod = mediaType === 'vod' || mediaType === 'episode';
     const pageProtocol = typeof window !== 'undefined' ? window.location.protocol : 'http:';
-    const initialRoute = resolveInitialStreamRoute(rawUrl, playbackMode, {
-      isNative: native,
-      pageProtocol,
-    });
+    const initialRoute = forcedRoute
+      ? forcedRoute
+      : resolveInitialStreamRoute(rawUrl, playbackMode, {
+          isNative: native,
+          pageProtocol,
+        });
     activeRouteRef.current = initialRoute;
     retriesRef.current = 0;
     fallbackUsedRef.current = false;
@@ -160,13 +248,26 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     let nativeWebOsHlsFailed = false;
     let usingNativeWebOsHls = false;
     let hlsMediaErrorRecovered = false;
+    let currentVodUrl = rawUrl;
+    let triedMp4Variant = false;
+    let triedProxyFallback = initialRoute === 'proxy';
+    let proxyBlockedOrLimited = false;
     let lastResolvedUrl = rawUrl;
     let reconnectTimer: number | null = null;
+    let vodWatchdogTimer: number | null = null;
+
+    const clearVodWatchdog = () => {
+      if (vodWatchdogTimer !== null) {
+        window.clearTimeout(vodWatchdogTimer);
+        vodWatchdogTimer = null;
+      }
+    };
 
     const cleanupEngines = () => {
       isCleaningUp = true;
       try {
         usingNativeWebOsHls = false;
+        clearVodWatchdog();
         if (reconnectTimer) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -203,17 +304,37 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     };
 
     const emitConnectionLimit = (resolvedUrl: string) => {
+      proxyBlockedOrLimited = true;
       cleanupEngines();
       onFatalError?.('CONNECTION_LIMIT', {
         message: 'CONNECTION_LIMIT',
+        reasonCode: 'CONNECTION_LIMIT',
         isConnectionLimit: true,
+        isProviderBlocked: false,
         isUnsupportedCodec: false,
+        container: extractStreamContainer(currentVodUrl),
         resolvedUrl,
       });
     };
 
-    const checkProxyConnectionLimit = async (targetRawUrl: string): Promise<boolean> => {
-      if (activeRouteRef.current !== 'proxy') return false;
+    const emitProviderBlocked = (resolvedUrl: string) => {
+      proxyBlockedOrLimited = true;
+      cleanupEngines();
+      onFatalError?.('PROVIDER_BLOCKED', {
+        message: 'PROVIDER_BLOCKED',
+        reasonCode: 'PROVIDER_BLOCKED',
+        isProviderBlocked: true,
+        isConnectionLimit: false,
+        isUnsupportedCodec: false,
+        container: extractStreamContainer(currentVodUrl),
+        resolvedUrl,
+      });
+    };
+
+    const checkProxyLastError = async (
+      targetRawUrl: string,
+    ): Promise<'CONNECTION_LIMIT' | 'PROVIDER_BLOCKED' | null> => {
+      if (activeRouteRef.current !== 'proxy') return null;
       const effectiveProxyBase = resolveEffectiveProxyBase(customProxyBase);
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 1500) : null;
@@ -222,13 +343,120 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
           `${effectiveProxyBase}/api/stream/last-error?url=${encodeURIComponent(targetRawUrl)}`,
           { cache: 'no-store', signal: ctrl?.signal },
         );
-        if (!res.ok) return false;
+        if (!res.ok) return null;
         const json = (await res.json()) as { code?: string | null };
-        return json?.code === 'CONNECTION_LIMIT';
+        if (json?.code === 'CONNECTION_LIMIT') return 'CONNECTION_LIMIT';
+        if (json?.code === 'PROVIDER_BLOCKED') return 'PROVIDER_BLOCKED';
+        return null;
       } catch {
-        return false;
+        return null;
       } finally {
         if (timer !== null) window.clearTimeout(timer);
+      }
+    };
+
+    const runVodRecovery = (
+      _triggerReason: 'watchdog' | 'error',
+      mediaErrorCode?: number,
+      errorMessage?: string,
+    ) => {
+      if (destroyed || isCleaningUp) return;
+      clearVodWatchdog();
+
+      const proceed = () => {
+        if (destroyed || isCleaningUp) return;
+        const step = getNextVodRecoveryStep({
+          originalUrl: rawUrl,
+          currentUrl: currentVodUrl,
+          currentRoute: activeRouteRef.current,
+          triedMp4Variant,
+          triedProxyFallback,
+          isNativeStandalone: native,
+          proxyBlockedOrLimited,
+        });
+        if (step.action === 'mp4_variant') {
+          triedMp4Variant = true;
+          currentVodUrl = step.nextUrl;
+          retriesRef.current = 0;
+          attachSource(step.nextUrl, false, step.nextRoute);
+          return;
+        }
+        if (step.action === 'proxy_fallback') {
+          triedProxyFallback = true;
+          currentVodUrl = step.nextUrl;
+          retriesRef.current = 0;
+          attachSource(step.nextUrl, false, 'proxy');
+          return;
+        }
+        const videoWidthZero = video.videoWidth === 0;
+        const finalMsg =
+          errorMessage ||
+          (videoWidthZero
+            ? 'VOD video track stalled (videoWidth=0)'
+            : 'VOD playback failed');
+        cleanupEngines();
+        onFatalError?.(finalMsg, {
+          message: finalMsg,
+          reasonCode: 'CODEC_OR_MIXED_CONTENT',
+          mediaErrorCode,
+          isUnsupportedCodec: true,
+          isConnectionLimit: false,
+          isProviderBlocked: false,
+          videoWidthZero,
+          container: extractStreamContainer(currentVodUrl),
+          resolvedUrl: lastResolvedUrl,
+        });
+      };
+
+      if (activeRouteRef.current === 'proxy') {
+        void checkProxyLastError(currentVodUrl).then((code) => {
+          if (destroyed || isCleaningUp) return;
+          if (code === 'CONNECTION_LIMIT') {
+            emitConnectionLimit(lastResolvedUrl);
+            return;
+          }
+          if (code === 'PROVIDER_BLOCKED') {
+            emitProviderBlocked(lastResolvedUrl);
+            return;
+          }
+          proceed();
+        });
+        return;
+      }
+      proceed();
+    };
+
+    const armVodWatchdog = () => {
+      if (!isVod || destroyed || isCleaningUp) return;
+      clearVodWatchdog();
+      vodWatchdogTimer = window.setTimeout(() => {
+        vodWatchdogTimer = null;
+        if (destroyed || isCleaningUp) return;
+        if (
+          isVodVideoStalledOrBlackScreen({
+            readyState: video.readyState,
+            paused: video.paused,
+            ended: video.ended,
+            videoWidth: video.videoWidth,
+          })
+        ) {
+          runVodRecovery(
+            'watchdog',
+            video.error?.code,
+            video.videoWidth === 0
+              ? 'Black screen / audio-only stall (videoWidth=0)'
+              : 'VOD stream stalled before readyState 2',
+          );
+        }
+      }, VOD_WATCHDOG_MS);
+    };
+
+    const checkVodHealth = () => {
+      if (!isVod || destroyed || isCleaningUp) return;
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        clearVodWatchdog();
+      } else if (!video.paused && !video.ended && video.videoWidth === 0 && vodWatchdogTimer === null) {
+        armVodWatchdog();
       }
     };
 
@@ -293,6 +521,18 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       const effectiveProxyBase = resolveEffectiveProxyBase(customProxyBase);
       const resolvedUrl = resolveStreamUrl(targetRawUrl, route, effectiveProxyBase);
       lastResolvedUrl = resolvedUrl;
+
+      // Direct VOD / Series: ALWAYS bypass hls.js and mpegts.js and NEVER set crossOrigin
+      if (isVod) {
+        video.removeAttribute('crossorigin');
+        video.preload = 'auto';
+        video.src = resolvedUrl;
+        video.load();
+        safePlay();
+        armVodWatchdog();
+        return;
+      }
+
       const isTs = forceTs || /\.ts(\?|$)/i.test(targetRawUrl);
       const isHls = !isTs && (/\.m3u8(\?|$)/i.test(targetRawUrl) || mediaType === 'live');
       const canPlayNativeHls =
@@ -353,10 +593,14 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
               }
             };
             if (activeRouteRef.current === 'proxy') {
-              void checkProxyConnectionLimit(targetRawUrl).then((isLimit) => {
+              void checkProxyLastError(targetRawUrl).then((code) => {
                 if (destroyed) return;
-                if (isLimit) {
+                if (code === 'CONNECTION_LIMIT') {
                   emitConnectionLimit(resolvedUrl);
+                  return;
+                }
+                if (code === 'PROVIDER_BLOCKED') {
+                  emitProviderBlocked(resolvedUrl);
                   return;
                 }
                 handleMpegtsFailure();
@@ -371,10 +615,10 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       }
 
       if (isHls) {
-        // LG webOS TV: prefer native <video> hardware decoder first for smooth 4K HEVC playback
+        // LG webOS TV (packaged .ipk + built-in LG TV Browser): prefer native <video> hardware decoder first
         if (
           shouldUseWebOsNativePlayback({
-            isWebOs: webOs,
+            isWebOs: lgTv,
             isHls,
             isTs,
             nativeHlsFailed: nativeWebOsHlsFailed,
@@ -382,6 +626,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
           })
         ) {
           usingNativeWebOsHls = true;
+          video.removeAttribute('crossorigin');
           video.src = resolvedUrl;
           video.load();
           safePlay();
@@ -424,6 +669,10 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
               CONNECTION_LIMIT_RE.test(respText)
             ) {
               emitConnectionLimit(resolvedUrl);
+              return;
+            }
+            if (xStreamErr === 'PROVIDER_BLOCKED') {
+              emitProviderBlocked(resolvedUrl);
               return;
             }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaErrorRecovered) {
@@ -481,20 +730,42 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       }
       emitState(false);
     };
-    const handleTimeUpdate = () => emitState(false);
+    const handleTimeUpdate = () => {
+      checkVodHealth();
+      emitState(false);
+    };
+    const handleLoadedData = () => {
+      checkVodHealth();
+      emitState(false);
+    };
+    const handleCanPlay = () => {
+      checkVodHealth();
+      emitState(false);
+    };
+    const handleResize = () => {
+      checkVodHealth();
+      emitState(false);
+    };
     const handleWaiting = () => emitState(true);
     const handlePlaying = () => {
       retriesRef.current = 0;
+      checkVodHealth();
       emitState(false);
     };
     const handlePause = () => emitState(false);
     const handleEnded = () => {
+      clearVodWatchdog();
       emitState(false);
       onEnded?.();
     };
     const handleVideoError = () => {
       if (destroyed || isCleaningUp || hlsRef.current || mpegtsRef.current) return;
       if (!video.getAttribute('src')) return;
+
+      if (isVod) {
+        runVodRecovery('error', video.error?.code, video.error?.message || 'Video playback failed');
+        return;
+      }
 
       const curTarget = fallbackUsedRef.current && fallbackTsUrl ? fallbackTsUrl : rawUrl;
       const continueNativeError = () => {
@@ -528,20 +799,6 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
           errorMessage,
         });
 
-        const isHardFormatError =
-          mediaErrorCode === 3 ||
-          (mediaErrorCode === 4 && /\.(mkv|avi|wmv|flv|m2ts|ts)(\?|$)/i.test(curTarget));
-
-        if (mediaType !== 'live' && !webOs && isHardFormatError) {
-          onFatalError?.(errorMessage, {
-            message: errorMessage,
-            mediaErrorCode,
-            isUnsupportedCodec: true,
-            resolvedUrl: lastResolvedUrl,
-          });
-          return;
-        }
-
         if (retriesRef.current < 3) {
           retriesRef.current += 1;
           cleanupEngines();
@@ -553,18 +810,24 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
         } else {
           onFatalError?.(errorMessage, {
             message: errorMessage,
+            reasonCode: 'NETWORK_ERROR',
             mediaErrorCode,
             isUnsupportedCodec,
+            container: extractStreamContainer(curTarget),
             resolvedUrl: lastResolvedUrl,
           });
         }
       };
 
       if (activeRouteRef.current === 'proxy') {
-        void checkProxyConnectionLimit(curTarget).then((isLimit) => {
+        void checkProxyLastError(curTarget).then((code) => {
           if (destroyed || isCleaningUp) return;
-          if (isLimit) {
+          if (code === 'CONNECTION_LIMIT') {
             emitConnectionLimit(lastResolvedUrl);
+            return;
+          }
+          if (code === 'PROVIDER_BLOCKED') {
+            emitProviderBlocked(lastResolvedUrl);
             return;
           }
           continueNativeError();
@@ -576,6 +839,9 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     };
 
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('loadeddata', handleLoadedData);
+    video.addEventListener('canplay', handleCanPlay);
+    video.addEventListener('resize', handleResize);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('waiting', handleWaiting);
     video.addEventListener('playing', handlePlaying);
@@ -588,6 +854,9 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     return () => {
       destroyed = true;
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      video.removeEventListener('loadeddata', handleLoadedData);
+      video.removeEventListener('canplay', handleCanPlay);
+      video.removeEventListener('resize', handleResize);
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('waiting', handleWaiting);
       video.removeEventListener('playing', handlePlaying);
@@ -596,7 +865,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
       video.removeEventListener('error', handleVideoError);
       cleanupEngines();
     };
-  }, [rawUrl, fallbackTsUrl, mediaType, playbackMode, customProxyBase]);
+  }, [rawUrl, fallbackTsUrl, mediaType, playbackMode, customProxyBase, forcedRoute]);
 
   const objectFitClass =
     aspectRatio === 'fill'
@@ -609,6 +878,7 @@ export const StreamVideo: React.FC<StreamVideoProps> = ({
     <video
       ref={setRefs}
       playsInline
+      preload="auto"
       muted={muted}
       className={`bg-black ${objectFitClass} ${className}`}
     />
