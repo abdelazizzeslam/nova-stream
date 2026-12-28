@@ -19,6 +19,8 @@ export type DevicePlatformLabel = 'LG webOS' | 'Android' | 'Web';
 export type DeviceType = 'lg_tv' | 'android_tv' | 'mobile' | 'desktop';
 export type DeviceLicenseStatus = 'active' | 'blocked' | 'pending';
 export type DefaultActivationMode = 'open' | 'trial' | 'locked';
+export type KickReason = 'admin_kick' | 'exclusive_transfer';
+export type ExclusiveScope = 'same_subscription' | 'all_other_devices';
 
 export interface HeartbeatResult {
   allowed: boolean;
@@ -26,6 +28,7 @@ export interface HeartbeatResult {
   expires_at: string | null;
   support_contact: string;
   kicked: boolean;
+  kick_reason?: KickReason | null;
   failedOpen: boolean;
 }
 
@@ -40,11 +43,23 @@ export interface AdminDeviceRecord {
   playlist_name: string | null;
   is_playing: boolean;
   kick_requested_at: string | null;
+  kick_reason?: KickReason | null;
+  exclusive_lock_at?: string | null;
+  exclusive_owner?: boolean;
   status: DeviceLicenseStatus;
   expires_at: string | null;
   admin_note: string | null;
   last_seen: string;
   created_at: string;
+}
+
+export interface ForceExclusiveResponse {
+  ok: boolean;
+  target_device_id: string;
+  kicked_count: number;
+  kicked_device_ids: string[];
+  scope: ExclusiveScope;
+  device: AdminDeviceRecord;
 }
 
 export interface AdminSettingsRecord {
@@ -332,12 +347,17 @@ export async function sendDeviceHeartbeat(options: {
     }
     const status: DeviceLicenseStatus =
       data.status === 'blocked' || data.status === 'pending' ? data.status : 'active';
+    const kickReason: KickReason | null =
+      data.kick_reason === 'admin_kick' || data.kick_reason === 'exclusive_transfer'
+        ? data.kick_reason
+        : null;
     return {
       allowed: data.allowed,
       status,
       expires_at: typeof data.expires_at === 'string' ? data.expires_at : null,
       support_contact: typeof data.support_contact === 'string' ? data.support_contact : '',
       kicked: Boolean(data.kicked),
+      kick_reason: kickReason,
       failedOpen: false,
     };
   } catch {
@@ -464,6 +484,33 @@ export async function kickAdminDevice(
     throw new Error(data.code || data.error || `HTTP ${res.status}`);
   }
   return data.device;
+}
+
+export async function forceExclusiveAdminDevice(
+  token: string,
+  deviceId: string,
+  scope: ExclusiveScope,
+  apiBase = '',
+): Promise<ForceExclusiveResponse> {
+  const res = await fetch(
+    adminEndpoint(`/api/admin/devices/${encodeURIComponent(deviceId)}/exclusive`, apiBase),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': token,
+      },
+      body: JSON.stringify({ scope }),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<ForceExclusiveResponse> & {
+    error?: string;
+    code?: string;
+  };
+  if (!res.ok || !data.ok || !data.device) {
+    throw new Error(data.code || data.error || `HTTP ${res.status}`);
+  }
+  return data as ForceExclusiveResponse;
 }
 
 export async function inspectAdminSubscription(

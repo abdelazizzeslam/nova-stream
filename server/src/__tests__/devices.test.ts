@@ -505,6 +505,85 @@ describe('Device Registration, Licensing & Admin API', () => {
           })
         ).json()) as { kicked: boolean };
         expect(hbNext.kicked).toBe(false);
+
+        // Re-attach CNV-AA22-BB33 to same subscription and block it first
+        await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: 'CNV-AA22-BB33',
+            platform: 'LG webOS',
+            device_type: 'lg_tv',
+            app_version: '1.1.0',
+            subscription_host: mockHostUrl,
+            subscription_user: 'demo',
+            is_playing: true,
+          }),
+        });
+        await fetch(`${ctrlUrl}/api/admin/devices/CNV-AA22-BB33`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': token },
+          body: JSON.stringify({ status: 'blocked' }),
+        });
+
+        // Force Exclusive (same_subscription) on CNV-AA22-BB33 -> unblocks target, kicks CNV-CC44-DD55, spares CNV-EE66-FF77
+        const exSameRes = await fetch(`${ctrlUrl}/api/admin/devices/CNV-AA22-BB33/exclusive`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': token },
+          body: JSON.stringify({ scope: 'same_subscription' }),
+        });
+        expect(exSameRes.status).toBe(200);
+        const exSame = (await exSameRes.json()) as {
+          ok: boolean;
+          target_device_id: string;
+          kicked_count: number;
+          kicked_device_ids: string[];
+          scope: string;
+        };
+        expect(exSame.ok).toBe(true);
+        expect(exSame.target_device_id).toBe('CNV-AA22-BB33');
+        expect(exSame.scope).toBe('same_subscription');
+        expect(exSame.kicked_count).toBe(1);
+        expect(exSame.kicked_device_ids).toEqual(['CNV-CC44-DD55']);
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.status).toBe('active');
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.exclusive_owner).toBe(true);
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.exclusive_lock_at).toBeTruthy();
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.kick_requested_at).toBeNull();
+        expect(ctrlStore.devices.get('CNV-EE66-FF77')?.kick_requested_at).toBeNull();
+
+        // Kicked device receives kick_reason: 'exclusive_transfer' on its next heartbeat
+        const hbExKicked = (await (
+          await fetch(`${ctrlUrl}/api/devices/heartbeat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              device_id: 'CNV-CC44-DD55',
+              platform: 'Android',
+              device_type: 'mobile',
+              app_version: '1.1.0',
+            }),
+          })
+        ).json()) as { kicked: boolean; kick_reason: string | null };
+        expect(hbExKicked.kicked).toBe(true);
+        expect(hbExKicked.kick_reason).toBe('exclusive_transfer');
+
+        // Force Exclusive (all_other_devices) -> kicks ALL other devices regardless of subscription
+        const exAllRes = await fetch(`${ctrlUrl}/api/admin/devices/CNV-AA22-BB33/exclusive`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': token },
+          body: JSON.stringify({ scope: 'all_other_devices' }),
+        });
+        expect(exAllRes.status).toBe(200);
+        const exAll = (await exAllRes.json()) as {
+          kicked_count: number;
+          kicked_device_ids: string[];
+          scope: string;
+        };
+        expect(exAll.scope).toBe('all_other_devices');
+        expect(exAll.kicked_count).toBe(2);
+        expect(exAll.kicked_device_ids.sort()).toEqual(['CNV-CC44-DD55', 'CNV-EE66-FF77']);
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.status).toBe('active');
+        expect(ctrlStore.devices.get('CNV-AA22-BB33')?.kick_requested_at).toBeNull();
       } finally {
         await new Promise<void>((r) => ctrlServer.close(() => r()));
       }

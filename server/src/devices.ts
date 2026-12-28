@@ -5,6 +5,7 @@ export type DevicePlatform = 'LG webOS' | 'Android' | 'Web';
 export type DeviceType = 'lg_tv' | 'android_tv' | 'mobile' | 'desktop';
 export type DeviceStatus = 'active' | 'blocked' | 'pending';
 export type DefaultMode = 'open' | 'trial' | 'locked';
+export type KickReason = 'admin_kick' | 'exclusive_transfer';
 
 export interface DeviceTelemetryMeta {
   device_type?: DeviceType;
@@ -13,6 +14,9 @@ export interface DeviceTelemetryMeta {
   playlist_name?: string | null;
   is_playing?: boolean;
   kick_requested_at?: string | null;
+  kick_reason?: KickReason | null;
+  exclusive_lock_at?: string | null;
+  exclusive_owner?: boolean;
 }
 
 export interface DeviceRecord {
@@ -26,6 +30,9 @@ export interface DeviceRecord {
   playlist_name: string | null;
   is_playing: boolean;
   kick_requested_at: string | null;
+  kick_reason: KickReason | null;
+  exclusive_lock_at: string | null;
+  exclusive_owner: boolean;
   status: DeviceStatus;
   expires_at: string | null;
   admin_note: string | null;
@@ -176,6 +183,11 @@ export function packAdminNoteWithMeta(
   if (meta.playlist_name) compactMeta.pn = meta.playlist_name;
   if (meta.is_playing) compactMeta.ip = true;
   if (meta.kick_requested_at) compactMeta.kr = meta.kick_requested_at;
+  if (meta.kick_reason === 'admin_kick' || meta.kick_reason === 'exclusive_transfer') {
+    compactMeta.krs = meta.kick_reason;
+  }
+  if (meta.exclusive_lock_at) compactMeta.ela = meta.exclusive_lock_at;
+  if (meta.exclusive_owner) compactMeta.eo = true;
 
   if (Object.keys(compactMeta).length === 0) {
     return cleanNote || null;
@@ -216,6 +228,15 @@ export function unpackAdminNoteWithMeta(rawNote: unknown): {
     }
     if (typeof parsed.kr === 'string' && parsed.kr.trim()) {
       meta.kick_requested_at = parsed.kr.trim();
+    }
+    if (parsed.krs === 'admin_kick' || parsed.krs === 'exclusive_transfer') {
+      meta.kick_reason = parsed.krs;
+    }
+    if (typeof parsed.ela === 'string' && parsed.ela.trim()) {
+      meta.exclusive_lock_at = parsed.ela.trim();
+    }
+    if (typeof parsed.eo === 'boolean') {
+      meta.exclusive_owner = parsed.eo;
     }
     return {
       admin_note: notePart || null,
@@ -350,6 +371,19 @@ function coerceDeviceRow(row: Record<string, unknown>): DeviceRecord {
       ? row.kick_requested_at.trim()
       : (meta.kick_requested_at ?? null);
 
+  const kick_reason: KickReason | null =
+    row.kick_reason === 'admin_kick' || row.kick_reason === 'exclusive_transfer'
+      ? row.kick_reason
+      : (meta.kick_reason ?? null);
+
+  const exclusive_lock_at =
+    typeof row.exclusive_lock_at === 'string' && row.exclusive_lock_at.trim()
+      ? row.exclusive_lock_at.trim()
+      : (meta.exclusive_lock_at ?? null);
+
+  const exclusive_owner =
+    typeof row.exclusive_owner === 'boolean' ? row.exclusive_owner : Boolean(meta.exclusive_owner);
+
   return {
     device_id: String(row.device_id ?? ''),
     platform,
@@ -361,6 +395,9 @@ function coerceDeviceRow(row: Record<string, unknown>): DeviceRecord {
     playlist_name,
     is_playing,
     kick_requested_at,
+    kick_reason,
+    exclusive_lock_at,
+    exclusive_owner,
     status,
     expires_at: typeof row.expires_at === 'string' ? row.expires_at : null,
     admin_note: unpacked.admin_note,
@@ -468,6 +505,9 @@ export class SupabaseDeviceStore implements DeviceStore {
       playlist_name: record.playlist_name,
       is_playing: record.is_playing,
       kick_requested_at: record.kick_requested_at,
+      kick_reason: record.kick_reason,
+      exclusive_lock_at: record.exclusive_lock_at,
+      exclusive_owner: record.exclusive_owner,
     });
     // Zero-migration persistence: only write the original 9 Supabase columns
     const dbRow = {
@@ -507,7 +547,10 @@ export class SupabaseDeviceStore implements DeviceStore {
       'subscription_user' in patch ||
       'playlist_name' in patch ||
       'is_playing' in patch ||
-      'kick_requested_at' in patch;
+      'kick_requested_at' in patch ||
+      'kick_reason' in patch ||
+      'exclusive_lock_at' in patch ||
+      'exclusive_owner' in patch;
 
     const dbPatch: Record<string, unknown> = {};
     if ('platform' in patch && patch.platform !== undefined) dbPatch.platform = patch.platform;
@@ -531,6 +574,11 @@ export class SupabaseDeviceStore implements DeviceStore {
         is_playing: 'is_playing' in patch ? patch.is_playing : current.is_playing,
         kick_requested_at:
           'kick_requested_at' in patch ? patch.kick_requested_at : current.kick_requested_at,
+        kick_reason: 'kick_reason' in patch ? patch.kick_reason : current.kick_reason,
+        exclusive_lock_at:
+          'exclusive_lock_at' in patch ? patch.exclusive_lock_at : current.exclusive_lock_at,
+        exclusive_owner:
+          'exclusive_owner' in patch ? patch.exclusive_owner : current.exclusive_owner,
       };
       dbPatch.admin_note = packAdminNoteWithMeta(mergedNote, mergedMeta);
     }

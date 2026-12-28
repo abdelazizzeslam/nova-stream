@@ -47,6 +47,7 @@ function extractAdminRoute(): boolean {
 export const App: React.FC = () => {
   const activeScreen = useAppStore((s) => s.activeScreen);
   const activeProfileId = useAppStore((s) => s.activeProfileId);
+  const isPlaying = useAppStore((s) => Boolean(s.playerRequest));
   const language = useAppStore((s) => s.language);
   const hydrateActiveProfile = useAppStore((s) => s.hydrateActiveProfile);
   const syncActiveProfile = useAppStore((s) => s.syncActiveProfile);
@@ -91,11 +92,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (pairCode || adminRoute) return;
     void checkDeviceAccess();
+    const intervalMs = isPlaying ? 10_000 : 18_000;
     const timer = window.setInterval(() => {
       void checkDeviceAccess();
-    }, 18_000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [pairCode, adminRoute, checkDeviceAccess]);
+  }, [pairCode, adminRoute, isPlaying, checkDeviceAccess]);
 
   const closeLegalRoute = useCallback(() => {
     if (window.location.hash) {

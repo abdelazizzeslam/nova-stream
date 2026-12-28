@@ -20,11 +20,13 @@ import {
   Save,
   Search,
   Settings2,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Tv,
   UserX,
   Users,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getTranslator } from '../../i18n/translations';
@@ -33,6 +35,7 @@ import {
   adminLogin,
   deleteAdminDevice,
   fetchAdminOverview,
+  forceExclusiveAdminDevice,
   inspectAdminSubscription,
   kickAdminDevice,
   patchAdminDevice,
@@ -42,6 +45,7 @@ import {
   type AdminOverviewResponse,
   type DefaultActivationMode,
   type DeviceType,
+  type ExclusiveScope,
   type SubscriptionInspectResponse,
 } from '../../services/device';
 import { CinevaMark } from '../Common/CinevaLogo';
@@ -184,6 +188,9 @@ export const AdminDashboard: React.FC = () => {
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exclusiveTarget, setExclusiveTarget] = useState<AdminDeviceRecord | null>(null);
+  const [exclusiveScope, setExclusiveScope] = useState<ExclusiveScope>('same_subscription');
+  const [exclusiveSubmitting, setExclusiveSubmitting] = useState(false);
 
   const loadOverview = useCallback(
     async (activeToken: string) => {
@@ -426,6 +433,74 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const countSameSubTargets = (target: AdminDeviceRecord): number => {
+    if (!target.subscription_host || !target.subscription_user) return 0;
+    const tUser = target.subscription_user.toLowerCase();
+    const tHost = target.subscription_host.toLowerCase();
+    const all = overview?.devices ?? [];
+    return all.filter(
+      (d) =>
+        d.device_id !== target.device_id &&
+        d.subscription_user?.toLowerCase() === tUser &&
+        d.subscription_host?.toLowerCase() === tHost,
+    ).length;
+  };
+
+  const countAllOtherTargets = (target: AdminDeviceRecord): number => {
+    const all = overview?.devices ?? [];
+    return all.filter((d) => d.device_id !== target.device_id).length;
+  };
+
+  const openExclusiveModal = (device: AdminDeviceRecord) => {
+    const hasSub = Boolean(device.subscription_host && device.subscription_user);
+    setExclusiveTarget(device);
+    setExclusiveScope(hasSub ? 'same_subscription' : 'all_other_devices');
+  };
+
+  const handleConfirmExclusive = async () => {
+    if (!token || !exclusiveTarget) return;
+    setExclusiveSubmitting(true);
+    setErrorMsg('');
+    setBannerMsg('');
+    try {
+      const res = await forceExclusiveAdminDevice(
+        token,
+        exclusiveTarget.device_id,
+        exclusiveScope,
+        apiBase,
+      );
+      setExclusiveTarget(null);
+      setBannerMsg(
+        `${t.adminExclusiveDonePrefix} ${res.kicked_count} ${t.adminExclusiveDevicesUnit}`,
+      );
+      await loadOverview(token);
+      setInspectResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              connected_devices: prev.connected_devices.map((x) => {
+                if (x.device_id === res.target_device_id) return res.device;
+                if (res.kicked_device_ids.includes(x.device_id)) {
+                  return {
+                    ...x,
+                    kick_requested_at: new Date().toISOString(),
+                    kick_reason: 'exclusive_transfer',
+                    is_playing: false,
+                    exclusive_owner: false,
+                  };
+                }
+                return x;
+              }),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExclusiveSubmitting(false);
+    }
+  };
+
   const handleAddDuration = async (device: AdminDeviceRecord, days: number) => {
     const nowMs = Date.now();
     const currentExpMs = device.expires_at ? new Date(device.expires_at).getTime() : 0;
@@ -531,6 +606,12 @@ export const AdminDashboard: React.FC = () => {
                   <span>{t.adminPlayingNow}</span>
                 </span>
               )}
+              {d.exclusive_owner && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#083344] border border-[#22D3EE] text-[#67E8F9]">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>{t.adminExclusiveOwnerBadge}</span>
+                </span>
+              )}
               {d.kick_requested_at && (
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#451A03] border border-[#F59E0B] text-[#FDE68A]">
                   {t.adminKickPending}
@@ -571,8 +652,19 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* 3 Primary Controls: Kick, Block/Unblock, Delete (+ duration buttons on full view) */}
+          {/* Primary Controls: Force Exclusive, Kick, Block/Unblock, Delete (+ duration buttons on full view) */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid={compact ? `inspector-exclusive-${d.device_id}` : `admin-exclusive-${d.device_id}`}
+              disabled={isBusy || exclusiveSubmitting}
+              onClick={() => openExclusiveModal(d)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#06B6D4] hover:bg-[#22D3EE] border border-[#67E8F9] text-xs font-extrabold text-[#030712] disabled:opacity-50"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{t.adminForceExclusive}</span>
+            </button>
+
             <button
               type="button"
               data-testid={compact ? `inspector-kick-${d.device_id}` : `admin-kick-${d.device_id}`}
@@ -1250,6 +1342,145 @@ export const AdminDashboard: React.FC = () => {
           </form>
         </section>
       </div>
+
+      {/* Force Exclusive Confirmation Modal */}
+      {exclusiveTarget && (() => {
+        const hasSub = Boolean(exclusiveTarget.subscription_host && exclusiveTarget.subscription_user);
+        const sameSubCount = countSameSubTargets(exclusiveTarget);
+        const allOtherCount = countAllOtherTargets(exclusiveTarget);
+        const willKickCount = exclusiveScope === 'same_subscription' ? sameSubCount : allOtherCount;
+        const tMeta = getDeviceTypeMeta(exclusiveTarget.device_type, t);
+        const TIcon = tMeta.Icon;
+
+        return (
+          <div
+            data-testid="admin-exclusive-modal"
+            className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => {
+              if (!exclusiveSubmitting) setExclusiveTarget(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-[#0F172A] border border-[#06B6D4] rounded-3xl p-6 space-y-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[#22D3EE]">
+                  <ShieldCheck className="w-6 h-6 shrink-0" />
+                  <h3 className="text-lg font-extrabold text-white">
+                    {t.adminExclusiveModalTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={exclusiveSubmitting}
+                  onClick={() => setExclusiveTarget(null)}
+                  className="p-1.5 rounded-xl bg-[#162033] text-[#CBD5E1] hover:text-white"
+                  aria-label={t.close}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                {t.adminExclusiveModalDesc}
+              </p>
+
+              {/* Target Device Summary */}
+              <div className="rounded-2xl bg-[#0B1221] border border-[#2A3B5C] p-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="text-sm font-extrabold text-white">
+                    {exclusiveTarget.playlist_name ||
+                      exclusiveTarget.playlist_label ||
+                      exclusiveTarget.device_id}
+                  </div>
+                  <div dir="ltr" className="text-xs font-mono font-bold text-[#67E8F9]">
+                    {exclusiveTarget.device_id}
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border ${tMeta.chipClass}`}
+                >
+                  <TIcon className="w-3.5 h-3.5" />
+                  <span>{tMeta.label}</span>
+                </span>
+              </div>
+
+              {/* Scope Selector */}
+              <div className="space-y-2.5">
+                {hasSub && (
+                  <button
+                    type="button"
+                    data-testid="admin-exclusive-scope-same"
+                    onClick={() => setExclusiveScope('same_subscription')}
+                    className={`w-full text-start rounded-2xl p-3.5 border transition flex items-center justify-between gap-3 ${
+                      exclusiveScope === 'same_subscription'
+                        ? 'bg-[#083344] border-[#22D3EE] text-white'
+                        : 'bg-[#0B1221] border-[#2A3B5C] text-[#CBD5E1] hover:bg-[#162033]'
+                    }`}
+                  >
+                    <span className="text-xs sm:text-sm font-bold">
+                      {t.adminExclusiveScopeSameSub}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#162033] text-[#67E8F9] text-xs font-extrabold shrink-0">
+                      {sameSubCount}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="admin-exclusive-scope-all"
+                  onClick={() => setExclusiveScope('all_other_devices')}
+                  className={`w-full text-start rounded-2xl p-3.5 border transition flex items-center justify-between gap-3 ${
+                    exclusiveScope === 'all_other_devices'
+                      ? 'bg-[#083344] border-[#22D3EE] text-white'
+                      : 'bg-[#0B1221] border-[#2A3B5C] text-[#CBD5E1] hover:bg-[#162033]'
+                  }`}
+                >
+                  <span className="text-xs sm:text-sm font-bold">
+                    {t.adminExclusiveScopeAll}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#162033] text-[#FDA4AF] text-xs font-extrabold shrink-0">
+                    {allOtherCount}
+                  </span>
+                </button>
+              </div>
+
+              <div className="text-xs font-bold text-[#FDE68A] bg-[#451A03]/60 border border-[#F59E0B]/40 rounded-xl px-3.5 py-2.5">
+                {t.adminExclusiveWillKick}:{' '}
+                <span className="font-extrabold text-white">{willKickCount}</span>{' '}
+                {t.adminExclusiveDevicesUnit}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={exclusiveSubmitting}
+                  onClick={() => setExclusiveTarget(null)}
+                  className="px-4 py-2.5 rounded-xl bg-[#162033] hover:bg-[#1E293B] border border-[#2A3B5C] text-xs font-bold text-white"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  data-testid="admin-exclusive-confirm"
+                  disabled={exclusiveSubmitting}
+                  onClick={() => void handleConfirmExclusive()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#06B6D4] hover:bg-[#22D3EE] text-[#030712] text-xs font-extrabold disabled:opacity-60"
+                >
+                  {exclusiveSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4" />
+                  )}
+                  <span>{t.adminExclusiveConfirmBtn}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

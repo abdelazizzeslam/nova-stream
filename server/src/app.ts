@@ -1153,6 +1153,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         expires_at: null,
         support_contact: '',
         kicked: false,
+        kick_reason: null,
       });
       return;
     }
@@ -1168,6 +1169,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       let device: DeviceRecord | null = existing;
       let kicked = false;
       let kickRequestedAt: string | null = null;
+      let kickReason: DeviceRecord['kick_reason'] = null;
 
       if (!device) {
         let initialStatus: DeviceStatus = 'active';
@@ -1190,6 +1192,9 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
           playlist_name: clearSubscription ? null : (playlistName || playlistLabel),
           is_playing: clearSubscription ? false : isPlaying,
           kick_requested_at: null,
+          kick_reason: null,
+          exclusive_lock_at: null,
+          exclusive_owner: false,
           status: initialStatus,
           expires_at: expiresAt,
           admin_note: null,
@@ -1228,6 +1233,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       } else {
         kicked = Boolean(device.kick_requested_at);
         kickRequestedAt = device.kick_requested_at ?? null;
+        kickReason = kicked ? (device.kick_reason ?? 'admin_kick') : null;
 
         const patch: Partial<DeviceRecord> = {
           last_seen: nowIso,
@@ -1240,10 +1246,12 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         }
         if (kicked) {
           patch.kick_requested_at = null;
+          patch.kick_reason = null;
           patch.is_playing = false;
           patch.subscription_host = null;
           patch.subscription_user = null;
           patch.playlist_name = null;
+          patch.exclusive_owner = false;
         } else if (clearSubscription) {
           patch.is_playing = false;
           patch.subscription_host = null;
@@ -1269,6 +1277,7 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
         support_contact: settings.support_contact || '',
         kicked,
         kick_requested_at: kickRequestedAt,
+        kick_reason: kickReason,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1478,7 +1487,9 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
     try {
       const updated = await deviceStore!.updateDevice(deviceId, {
         kick_requested_at: new Date().toISOString(),
+        kick_reason: 'admin_kick',
         is_playing: false,
+        exclusive_owner: false,
       });
       if (!updated) {
         res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
@@ -1489,6 +1500,83 @@ export function createProxyApp(options: ProxyAppOptions = {}): express.Express {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[Admin Device Kick] Error for ${deviceId}: ${message}`);
       res.status(500).json({ error: 'Failed to kick device', code: 'INTERNAL_ERROR' });
+    }
+  });
+
+  // Admin Force Exclusive: run ONLY on target device and immediately kick all other matching CINEVA devices
+  app.post('/api/admin/devices/:device_id/exclusive', requireAdminAuth, async (req, res) => {
+    const targetId = normalizeDeviceId(req.params.device_id);
+    if (!targetId) {
+      res.status(400).json({ error: 'Invalid device_id', code: 'INVALID_DEVICE_ID' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const target = await deviceStore!.getDevice(targetId);
+      if (!target) {
+        res.status(404).json({ error: 'Device not found', code: 'NOT_FOUND' });
+        return;
+      }
+
+      const hasSub = Boolean(target.subscription_host && target.subscription_user);
+      const scope: 'same_subscription' | 'all_other_devices' =
+        body.scope === 'all_other_devices'
+          ? 'all_other_devices'
+          : hasSub
+            ? 'same_subscription'
+            : 'all_other_devices';
+
+      const nowIso = new Date().toISOString();
+      const updatedTarget =
+        (await deviceStore!.updateDevice(targetId, {
+          status: 'active',
+          kick_requested_at: null,
+          kick_reason: null,
+          exclusive_lock_at: nowIso,
+          exclusive_owner: true,
+        })) ?? {
+          ...target,
+          status: 'active' as const,
+          kick_requested_at: null,
+          kick_reason: null,
+          exclusive_lock_at: nowIso,
+          exclusive_owner: true,
+        };
+
+      const allDevices = await deviceStore!.listDevices();
+      const targetUserLower = (target.subscription_user || '').toLowerCase();
+      const toKick = allDevices.filter((d) => {
+        if (d.device_id === targetId) return false;
+        if (scope === 'all_other_devices') return true;
+        if (!d.subscription_user || d.subscription_user.toLowerCase() !== targetUserLower) {
+          return false;
+        }
+        return hostMatchesSubscription(d.subscription_host, target.subscription_host);
+      });
+
+      await Promise.all(
+        toKick.map((d) =>
+          deviceStore!.updateDevice(d.device_id, {
+            kick_requested_at: nowIso,
+            kick_reason: 'exclusive_transfer',
+            is_playing: false,
+            exclusive_owner: false,
+          }),
+        ),
+      );
+
+      res.json({
+        ok: true,
+        target_device_id: targetId,
+        kicked_count: toKick.length,
+        kicked_device_ids: toKick.map((d) => d.device_id),
+        scope,
+        device: updatedTarget,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Admin Device Exclusive] Error for ${targetId}: ${message}`);
+      res.status(500).json({ error: 'Failed to enforce exclusive device mode', code: 'INTERNAL_ERROR' });
     }
   });
 

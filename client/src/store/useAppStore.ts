@@ -1143,8 +1143,12 @@ export const useAppStore = create<AppStore>()(
         });
 
         if (result.kicked) {
-          const kickedText =
-            state.language === 'ar'
+          const isExclusiveTransfer = result.kick_reason === 'exclusive_transfer';
+          const kickedText = isExclusiveTransfer
+            ? state.language === 'ar'
+              ? 'تم نقل التشغيل إجبارياً إلى جهاز آخر من لوحة التحكم'
+              : 'Playback was forcibly transferred to another device from the Control Room.'
+            : state.language === 'ar'
               ? 'تم تسجيل خروج هذا الجهاز من قِبل الإدارة. يرجى إعادة تسجيل الدخول.'
               : 'This device was signed out by the administrator. Please sign in again.';
           set((prev) => ({
